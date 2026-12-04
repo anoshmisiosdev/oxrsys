@@ -21,6 +21,9 @@
 extern "C" void* OxrsysRetainMetalObjectForSwapchain(void* object);
 extern "C" void* OxrsysCreateMetalTextureSliceForSwapchain(
     void* object, uint32_t arraySize, uint32_t arrayIndex);
+extern "C" void* OxrsysCreateMetalTextureOnHeapForSwapchain(
+    void* heapObject, uint32_t vkFormat, uint32_t width, uint32_t height,
+    uint32_t arrayLayers, uint32_t vkImageUsage, uint32_t vkImageCreateFlags);
 #endif
 
 namespace
@@ -56,6 +59,8 @@ std::shared_ptr<const VulkanDeviceFunctions> LoadDeviceFunctions(VkDevice device
 #if defined(__APPLE__)
     functions->exportMetalObjects =
         reinterpret_cast<PFN_vkExportMetalObjectsEXT>(get("vkExportMetalObjectsEXT"));
+    functions->getMemoryMetalHandle =
+        reinterpret_cast<PFN_vkGetMemoryMetalHandleEXT>(get("vkGetMemoryMetalHandleEXT"));
 #endif
     functions->createCommandPool = reinterpret_cast<PFN_vkCreateCommandPool>(get("vkCreateCommandPool"));
     functions->destroyCommandPool = reinterpret_cast<PFN_vkDestroyCommandPool>(get("vkDestroyCommandPool"));
@@ -89,7 +94,7 @@ bool RequiredVulkanSnapshotFunctionsAvailable(const VulkanDeviceFunctions& funct
            functions.getImageMemoryRequirements && functions.allocateMemory &&
            functions.freeMemory && functions.bindImageMemory &&
 #if defined(__APPLE__)
-           functions.exportMetalObjects &&
+           (functions.exportMetalObjects || functions.getMemoryMetalHandle) &&
 #endif
            functions.createCommandPool && functions.destroyCommandPool &&
            functions.resetCommandPool &&
@@ -117,6 +122,116 @@ bool IsVulkanSnapshotFormatSupported(VkFormat format)
            format == VK_FORMAT_B8G8R8A8_UNORM ||
            format == VK_FORMAT_B8G8R8A8_SRGB;
 }
+
+#if defined(__APPLE__)
+// How a Vulkan color image becomes an MTLTexture for the Metal streaming pipeline.
+enum class MetalExport
+{
+    None,
+    // VK_EXT_metal_objects (MoltenVK): the image's own MTLTexture.
+    MetalObjects,
+    // VK_EXT_external_memory_metal (KosmicKrisp): the image's dedicated memory as an
+    // MTLHeap, with a matching texture placed on it.
+    MemoryHeap,
+};
+
+MetalExport SelectMetalExport(const VulkanDeviceFunctions& functions)
+{
+    if (functions.exportMetalObjects != nullptr)
+    {
+        return MetalExport::MetalObjects;
+    }
+    if (functions.getMemoryMetalHandle != nullptr)
+    {
+        return MetalExport::MemoryHeap;
+    }
+    return MetalExport::None;
+}
+
+// The create-info chains an exportable color image and its memory need.
+struct MetalExportChains
+{
+    VkExportMetalObjectCreateInfoEXT metalObject{};
+    VkExternalMemoryImageCreateInfo externalImage{};
+    VkMemoryDedicatedAllocateInfo dedicated{};
+    VkExportMemoryAllocateInfo exportMemory{};
+
+    void ChainImage(MetalExport mode, VkImageCreateInfo& imageInfo)
+    {
+        if (mode == MetalExport::MetalObjects)
+        {
+            metalObject.sType = VK_STRUCTURE_TYPE_EXPORT_METAL_OBJECT_CREATE_INFO_EXT;
+            metalObject.exportObjectType = VK_EXPORT_METAL_OBJECT_TYPE_METAL_TEXTURE_BIT_EXT;
+            metalObject.pNext = imageInfo.pNext;
+            imageInfo.pNext = &metalObject;
+        }
+        else if (mode == MetalExport::MemoryHeap)
+        {
+            externalImage.sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO;
+            externalImage.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_MTLHEAP_BIT_EXT;
+            externalImage.pNext = imageInfo.pNext;
+            imageInfo.pNext = &externalImage;
+        }
+    }
+
+    void ChainAllocation(MetalExport mode, VkImage image, VkMemoryAllocateInfo& allocInfo)
+    {
+        if (mode != MetalExport::MemoryHeap)
+        {
+            return;
+        }
+        // Dedicated: the image is the only resource in the exported heap, at offset 0.
+        dedicated.sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO;
+        dedicated.image = image;
+        exportMemory.sType = VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO;
+        exportMemory.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_MTLHEAP_BIT_EXT;
+        exportMemory.pNext = &dedicated;
+        dedicated.pNext = allocInfo.pNext;
+        allocInfo.pNext = &exportMemory;
+    }
+};
+
+// A retained MTLTexture of a bound color image, or null.
+void* ExportColorImageAsMetalTexture(const VulkanDeviceFunctions& functions, MetalExport mode,
+                                     VkDevice device, VkImage image, VkDeviceMemory memory,
+                                     const VkImageCreateInfo& imageInfo)
+{
+    if (mode == MetalExport::MetalObjects)
+    {
+        VkExportMetalTextureInfoEXT textureInfo{};
+        textureInfo.sType = VK_STRUCTURE_TYPE_EXPORT_METAL_TEXTURE_INFO_EXT;
+        textureInfo.image = image;
+        textureInfo.plane = VK_IMAGE_ASPECT_COLOR_BIT;
+
+        VkExportMetalObjectsInfoEXT objectsInfo{};
+        objectsInfo.sType = VK_STRUCTURE_TYPE_EXPORT_METAL_OBJECTS_INFO_EXT;
+        objectsInfo.pNext = &textureInfo;
+
+        functions.exportMetalObjects(device, &objectsInfo);
+        return OxrsysRetainMetalObjectForSwapchain(textureInfo.mtlTexture);
+    }
+    if (mode == MetalExport::MemoryHeap)
+    {
+        VkMemoryGetMetalHandleInfoEXT handleInfo{};
+        handleInfo.sType = VK_STRUCTURE_TYPE_MEMORY_GET_METAL_HANDLE_INFO_EXT;
+        handleInfo.memory = memory;
+        handleInfo.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_MTLHEAP_BIT_EXT;
+        void* heap = nullptr;
+        const VkResult result = functions.getMemoryMetalHandle(device, &handleInfo, &heap);
+        if (result != VK_SUCCESS || heap == nullptr)
+        {
+            spdlog::error("OXRSys: vkGetMemoryMetalHandleEXT failed with {}",
+                          static_cast<int>(result));
+            return nullptr;
+        }
+        return OxrsysCreateMetalTextureOnHeapForSwapchain(
+            heap, static_cast<uint32_t>(imageInfo.format), imageInfo.extent.width,
+            imageInfo.extent.height, imageInfo.arrayLayers,
+            static_cast<uint32_t>(imageInfo.usage), static_cast<uint32_t>(imageInfo.flags));
+    }
+    return nullptr;
+}
+#endif
 
 uint32_t FindMemoryType(VkPhysicalDevice physDevice, uint32_t typeFilter,
                         VkMemoryPropertyFlags properties)
@@ -192,13 +307,13 @@ void Swapchain::InitVulkan(void* /*metalDevice*/, const VulkanGraphicsContext& v
 
     const bool isDepth = IsVulkanDepthFormat(format_);
 #if defined(__APPLE__)
-    const bool hasExportMetalObjects = functions.exportMetalObjects != nullptr;
-    if (!isDepth && !hasExportMetalObjects)
+    const MetalExport metalExport = isDepth ? MetalExport::None : SelectMetalExport(functions);
+    if (!isDepth && metalExport == MetalExport::None)
     {
         initializationResult_ = XR_ERROR_GRAPHICS_DEVICE_INVALID;
         Runtime::Get().RegisterHandle(handle_, this);
-        spdlog::error(
-            "OXRSys: Vulkan color swapchains require VK_EXT_metal_objects on macOS");
+        spdlog::error("OXRSys: Vulkan color swapchains require VK_EXT_metal_objects or "
+                      "VK_EXT_external_memory_metal on macOS");
         return;
     }
 #endif
@@ -216,17 +331,16 @@ void Swapchain::InitVulkan(void* /*metalDevice*/, const VulkanGraphicsContext& v
         ? (VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT)
         : (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
            VK_IMAGE_USAGE_SAMPLED_BIT);
+    if ((createInfo->usageFlags & XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT) != 0)
+    {
+        imageCI.usage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    }
     imageCI.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
     imageCI.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 
 #if defined(__APPLE__)
-    VkExportMetalObjectCreateInfoEXT exportCI{};
-    if (hasExportMetalObjects)
-    {
-        exportCI.sType = VK_STRUCTURE_TYPE_EXPORT_METAL_OBJECT_CREATE_INFO_EXT;
-        exportCI.exportObjectType = VK_EXPORT_METAL_OBJECT_TYPE_METAL_TEXTURE_BIT_EXT;
-        imageCI.pNext = &exportCI;
-    }
+    MetalExportChains imageChains;
+    imageChains.ChainImage(metalExport, imageCI);
 #endif
 
     vkImages_.resize(imageCount_);
@@ -261,6 +375,10 @@ void Swapchain::InitVulkan(void* /*metalDevice*/, const VulkanGraphicsContext& v
             spdlog::error("OXRSys: no device-local memory type for Vulkan swapchain");
             continue;
         }
+#if defined(__APPLE__)
+        MetalExportChains memoryChains;
+        memoryChains.ChainAllocation(metalExport, image, allocInfo);
+#endif
 
         VkDeviceMemory memory = VK_NULL_HANDLE;
         result = functions.allocateMemory(device, &allocInfo, nullptr, &memory);
@@ -280,19 +398,10 @@ void Swapchain::InitVulkan(void* /*metalDevice*/, const VulkanGraphicsContext& v
         }
 
 #if defined(__APPLE__)
-        if (hasExportMetalObjects && !isDepth)
+        if (!isDepth && result == VK_SUCCESS)
         {
-            VkExportMetalTextureInfoEXT textureInfo{};
-            textureInfo.sType = VK_STRUCTURE_TYPE_EXPORT_METAL_TEXTURE_INFO_EXT;
-            textureInfo.image = image;
-            textureInfo.plane = VK_IMAGE_ASPECT_COLOR_BIT;
-
-            VkExportMetalObjectsInfoEXT objectsInfo{};
-            objectsInfo.sType = VK_STRUCTURE_TYPE_EXPORT_METAL_OBJECTS_INFO_EXT;
-            objectsInfo.pNext = &textureInfo;
-
-            functions.exportMetalObjects(device, &objectsInfo);
-            textures_[i] = OxrsysRetainMetalObjectForSwapchain(textureInfo.mtlTexture);
+            textures_[i] = ExportColorImageAsMetalTexture(
+                functions, metalExport, device, image, memory, imageCI);
         }
 #endif
     }
@@ -332,15 +441,14 @@ bool Swapchain::InitVulkanSnapshotPool()
     pool->waitForFences = functions.waitForFences;
     vulkanSnapshotPool_ = pool;
 
-    VkExportMetalObjectCreateInfoEXT exportInfo{};
-    exportInfo.sType = VK_STRUCTURE_TYPE_EXPORT_METAL_OBJECT_CREATE_INFO_EXT;
-    exportInfo.exportObjectType = VK_EXPORT_METAL_OBJECT_TYPE_METAL_TEXTURE_BIT_EXT;
+#if defined(__APPLE__)
+    const MetalExport metalExport = SelectMetalExport(functions);
+#endif
 
     for (auto& slot : pool->slots)
     {
         VkImageCreateInfo snapshotInfo{};
         snapshotInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-        snapshotInfo.pNext = &exportInfo;
         snapshotInfo.imageType = VK_IMAGE_TYPE_2D;
         snapshotInfo.format = static_cast<VkFormat>(format_);
         snapshotInfo.extent = {width_, height_, 1};
@@ -351,6 +459,10 @@ bool Swapchain::InitVulkanSnapshotPool()
         snapshotInfo.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
         snapshotInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
         snapshotInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+#if defined(__APPLE__)
+        MetalExportChains chains;
+        chains.ChainImage(metalExport, snapshotInfo);
+#endif
         if (functions.createImage(device, &snapshotInfo, nullptr,
                                   &slot.snapshotImage) != VK_SUCCESS)
         {
@@ -376,6 +488,9 @@ bool Swapchain::InitVulkanSnapshotPool()
         allocInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
         allocInfo.allocationSize = imageRequirements.size;
         allocInfo.memoryTypeIndex = memoryType;
+#if defined(__APPLE__)
+        chains.ChainAllocation(metalExport, slot.snapshotImage, allocInfo);
+#endif
         if (functions.allocateMemory(
                 device, &allocInfo, nullptr, &slot.snapshotMemory) != VK_SUCCESS ||
             functions.bindImageMemory(
@@ -386,15 +501,11 @@ bool Swapchain::InitVulkanSnapshotPool()
             return false;
         }
 
-        VkExportMetalTextureInfoEXT textureInfo{};
-        textureInfo.sType = VK_STRUCTURE_TYPE_EXPORT_METAL_TEXTURE_INFO_EXT;
-        textureInfo.image = slot.snapshotImage;
-        textureInfo.plane = VK_IMAGE_ASPECT_COLOR_BIT;
-        VkExportMetalObjectsInfoEXT objectsInfo{};
-        objectsInfo.sType = VK_STRUCTURE_TYPE_EXPORT_METAL_OBJECTS_INFO_EXT;
-        objectsInfo.pNext = &textureInfo;
-        functions.exportMetalObjects(device, &objectsInfo);
-        slot.metalTexture = OxrsysRetainMetalObjectForSwapchain(textureInfo.mtlTexture);
+#if defined(__APPLE__)
+        slot.metalTexture = ExportColorImageAsMetalTexture(
+            functions, metalExport, device, slot.snapshotImage, slot.snapshotMemory,
+            snapshotInfo);
+#endif
         if (slot.metalTexture == nullptr)
         {
             DestroyVulkanSnapshotPoolResources();

@@ -98,6 +98,14 @@ This file tracks user-facing, integration-facing, and runtime-relevant changes f
 
 ### Fixed
 
+- Fixed Vulkan sessions on conformant Vulkan-on-Metal drivers such as Mesa KosmicKrisp (used by
+  shadPS4 on macOS). Color swapchains required `VK_EXT_metal_objects`, which only MoltenVK offers,
+  and the v2 device creation always enabled `VK_KHR_portability_subset` and `VK_EXT_metal_objects`,
+  so `vkCreateDevice` failed. Drivers without Metal objects now export each image's dedicated memory
+  as an `MTLHeap` through `VK_EXT_external_memory_metal`, and the runtime places a matching
+  `MTLTexture` on it; the v2 path enables only the extensions the device offers. Vulkan swapchains
+  also accept `XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT` now, for applications that copy their view into
+  the OpenXR image.
 - Fixed quad layers over tiny eye images being reduced to a single texel. OpenVR games show
   loading screens and cutscenes as an overlay over 1x1 black eye textures (HITMAN 3 through
   OpenComposite); quads were composited at the eye image's own size, so the headset showed black.

@@ -73,7 +73,7 @@ Released images are copied into bounded private staging textures on that queue. 
 events synchronize the encoder worker. A slot that cannot be reused safely causes a streaming-frame
 drop; the encoder never reads a live application swapchain image after release.
 
-### Vulkan Through MoltenVK
+### Vulkan Through MoltenVK Or KosmicKrisp
 
 The runtime supports `XR_KHR_vulkan_enable` and `XR_KHR_vulkan_enable2`. It stores application-owned
 instance, device, physical-device, queue, family, and dispatch state. Released color images are
@@ -84,6 +84,18 @@ OXRSys deliberately does not link or load a Vulkan loader. Vulkan v2 uses the ap
 `pfnGetInstanceProcAddr`; Vulkan v1 may reuse that dispatch or find an already-loaded
 `vkGetInstanceProcAddr` with `dlsym(RTLD_DEFAULT, ...)`. Vulkan headers are a build dependency, while
 MoltenVK and the Vulkan loader belong to the application/toolchain environment.
+
+Color images reach Metal in one of two ways, chosen per device. With `VK_EXT_metal_objects`
+(MoltenVK) the runtime exports each image's own `MTLTexture`. Conformant Vulkan-on-Metal drivers such
+as Mesa KosmicKrisp offer neither that nor `VK_KHR_portability_subset`, only
+`VK_EXT_external_memory_metal` with `MTLHeap` handles: the runtime then gives each image a dedicated
+exportable allocation, exports the allocation's placement heap, and places on it at offset 0 a texture
+with the descriptor the driver used for the image. The driver's texture usage cannot be read back, so
+only a candidate whose Metal size equals the heap size exactly is accepted; anything else fails closed
+like a missing export. The v1 device-extension list names all three extensions for the application to
+filter, and the v2 device creation adds only those the physical device offers. Vulkan swapchains accept
+`XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT` and then create their images with
+`VK_IMAGE_USAGE_TRANSFER_DST_BIT`.
 
 The macOS runtime does not advertise an OpenGL or Direct3D graphics binding.
 

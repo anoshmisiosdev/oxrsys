@@ -3355,10 +3355,13 @@ static XRAPI_ATTR XrResult XRAPI_CALL OxrGetVulkanDeviceExtensionsKHR(
     }
 
     // The v1 path creates the device in the application, so advertise the
-    // MoltenVK extensions required to expose swapchain snapshots to the native
-    // VideoToolbox/Metal streaming pipeline.
+    // extensions that expose swapchain snapshots to the native VideoToolbox/Metal
+    // streaming pipeline: MoltenVK's portability subset and Metal objects, or the
+    // Metal memory export of drivers without them (KosmicKrisp). Applications enable
+    // the ones their driver offers.
     constexpr const char* requiredExtensions =
-        "VK_KHR_portability_subset " VK_EXT_METAL_OBJECTS_EXTENSION_NAME;
+        "VK_KHR_portability_subset " VK_EXT_METAL_OBJECTS_EXTENSION_NAME
+        " " VK_EXT_EXTERNAL_MEMORY_METAL_EXTENSION_NAME;
     const uint32_t requiredSize =
         static_cast<uint32_t>(std::strlen(requiredExtensions) + 1);
     *bufferCountOutput = requiredSize;
@@ -3571,34 +3574,54 @@ static XRAPI_ATTR XrResult XRAPI_CALL OxrCreateVulkanDeviceKHR(
     std::vector<const char*> deviceExts(appDeviceInfo->ppEnabledExtensionNames,
                                          appDeviceInfo->ppEnabledExtensionNames + appDeviceInfo->enabledExtensionCount);
 
-    // Inject VK_KHR_portability_subset for MoltenVK on macOS.
-    bool hasPortabilitySubset = false;
-    for (const auto* ext : deviceExts)
+    // Add what the Vulkan-to-Metal streaming snapshot needs and the driver offers:
+    // VK_KHR_portability_subset and VK_EXT_metal_objects on MoltenVK, or
+    // VK_EXT_external_memory_metal on a conformant driver such as KosmicKrisp (which
+    // offers neither of the others and fails vkCreateDevice if they are named).
+    std::vector<VkExtensionProperties> offered;
+    if (gVulkanDispatch.enumerateDeviceExtensionProperties != nullptr)
     {
-        if (strcmp(ext, "VK_KHR_portability_subset") == 0)
+        uint32_t offeredCount = 0;
+        gVulkanDispatch.enumerateDeviceExtensionProperties(
+            createInfo->vulkanPhysicalDevice, nullptr, &offeredCount, nullptr);
+        offered.resize(offeredCount);
+        gVulkanDispatch.enumerateDeviceExtensionProperties(
+            createInfo->vulkanPhysicalDevice, nullptr, &offeredCount, offered.data());
+        offered.resize(offeredCount);
+    }
+    const auto isOffered = [&offered](const char* name) {
+        // Without the query, keep the previous behavior (MoltenVK).
+        if (offered.empty())
         {
-            hasPortabilitySubset = true;
-            break;
+            return true;
         }
-    }
-    if (!hasPortabilitySubset)
-    {
-        deviceExts.push_back("VK_KHR_portability_subset");
-    }
-
-    // Add VK_EXT_metal_objects for the Vulkan-to-Metal streaming snapshot.
-    bool hasMetalObjects = false;
-    for (const auto* ext : deviceExts)
-    {
-        if (strcmp(ext, VK_EXT_METAL_OBJECTS_EXTENSION_NAME) == 0)
+        for (const auto& extension : offered)
         {
-            hasMetalObjects = true;
-            break;
+            if (strcmp(extension.extensionName, name) == 0)
+            {
+                return true;
+            }
         }
-    }
-    if (!hasMetalObjects)
+        return false;
+    };
+    const auto addIfOffered = [&deviceExts, &isOffered](const char* name) {
+        for (const auto* ext : deviceExts)
+        {
+            if (strcmp(ext, name) == 0)
+            {
+                return;
+            }
+        }
+        if (isOffered(name))
+        {
+            deviceExts.push_back(name);
+        }
+    };
+    addIfOffered("VK_KHR_portability_subset");
+    addIfOffered(VK_EXT_METAL_OBJECTS_EXTENSION_NAME);
+    if (!isOffered(VK_EXT_METAL_OBJECTS_EXTENSION_NAME))
     {
-        deviceExts.push_back(VK_EXT_METAL_OBJECTS_EXTENSION_NAME);
+        addIfOffered(VK_EXT_EXTERNAL_MEMORY_METAL_EXTENSION_NAME);
     }
     modifiedDeviceInfo.enabledExtensionCount = static_cast<uint32_t>(deviceExts.size());
     modifiedDeviceInfo.ppEnabledExtensionNames = deviceExts.data();

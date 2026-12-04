@@ -18,10 +18,12 @@ constexpr XrSwapchainUsageFlags SupportedUsageFlags(GraphicsApi api)
         XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT |
         XR_SWAPCHAIN_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
         XR_SWAPCHAIN_USAGE_SAMPLED_BIT;
-    if (api == GraphicsApi::Metal)
+    if (api == GraphicsApi::Metal || api == GraphicsApi::Vulkan)
     {
-        // Metal blit destinations do not require an MTLTextureUsage flag. Blender
-        // copies its rendered view into the OpenXR texture and declares that use.
+        // Applications may copy their rendered view into the OpenXR image instead of
+        // rendering into it: Blender (Metal) blits, a PS4 emulator (Vulkan) copies each
+        // eye's layer. Metal blit destinations need no MTLTextureUsage flag; Vulkan
+        // images get VK_IMAGE_USAGE_TRANSFER_DST_BIT when this is requested.
         flags |= XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT;
     }
     return flags;

@@ -63,6 +63,10 @@ As of March 17, 2026, the pinned non-interactive OpenXR-CTS baseline is green lo
   be reused safely.
 - Metal swapchains accept `XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT`; applications such as Blender blit
   their rendered view into the runtime-owned texture before releasing it.
+- Vulkan color images reach Metal through `VK_EXT_metal_objects` (MoltenVK) or, on drivers without
+  it such as KosmicKrisp, through `VK_EXT_external_memory_metal`: a dedicated allocation exported as
+  an `MTLHeap` with a texture placed at offset 0, accepted only when its Metal size equals the heap
+  size. Never enable a device extension the physical device does not offer.
 - Vulkan streaming snapshots released color images with application-dispatched Vulkan functions
   into bounded exportable images. Queue submission is non-blocking; fence waits belong to the
   encoder worker. Missing export support, exhausted slots, or wait failures drop the streaming frame

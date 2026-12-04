@@ -20,6 +20,9 @@ struct VulkanDeviceFunctions
     PFN_vkBindImageMemory bindImageMemory = nullptr;
 #if defined(__APPLE__)
     PFN_vkExportMetalObjectsEXT exportMetalObjects = nullptr;
+    // VK_EXT_external_memory_metal: drivers without VK_EXT_metal_objects (KosmicKrisp)
+    // export an image's dedicated memory as the MTLHeap the image is placed in.
+    PFN_vkGetMemoryMetalHandleEXT getMemoryMetalHandle = nullptr;
 #endif
     PFN_vkCreateCommandPool createCommandPool = nullptr;
     PFN_vkDestroyCommandPool destroyCommandPool = nullptr;

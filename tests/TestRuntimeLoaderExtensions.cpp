@@ -119,6 +119,8 @@ TEST_CASE("Vulkan v1 requires MoltenVK Metal interop",
     const std::string extensionList(extensions.data());
     CHECK(extensionList.find(kMetalObjectsDeviceExtensionName) != std::string::npos);
     CHECK(extensionList.find("VK_KHR_portability_subset") != std::string::npos);
+    // Drivers without VK_EXT_metal_objects (KosmicKrisp) export memory as an MTLHeap.
+    CHECK(extensionList.find("VK_EXT_external_memory_metal") != std::string::npos);
 
     XR_CHECK(xrDestroyInstance(instance));
 }

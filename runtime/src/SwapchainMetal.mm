@@ -150,6 +150,111 @@ extern "C" void* OxrsysCreateMetalTextureSliceForSwapchain(
                                                    slices:NSMakeRange(arrayIndex, 1)];
 }
 
+namespace
+{
+
+MTLPixelFormat MetalPixelFormatForVulkanColorFormat(uint32_t format)
+{
+    switch (static_cast<VkFormat>(format))
+    {
+    case VK_FORMAT_R8G8B8A8_UNORM:
+        return MTLPixelFormatRGBA8Unorm;
+    case VK_FORMAT_R8G8B8A8_SRGB:
+        return MTLPixelFormatRGBA8Unorm_sRGB;
+    case VK_FORMAT_B8G8R8A8_UNORM:
+        return MTLPixelFormatBGRA8Unorm;
+    case VK_FORMAT_B8G8R8A8_SRGB:
+        return MTLPixelFormatBGRA8Unorm_sRGB;
+    default:
+        return MTLPixelFormatInvalid;
+    }
+}
+
+} // namespace
+
+// The MTLTexture of a Vulkan image whose dedicated memory a Vulkan-on-Metal driver
+// exported as an MTLHeap (VK_EXT_external_memory_metal, KosmicKrisp). The driver placed
+// its own texture for the image at offset 0 of that placement heap; a texture with the
+// same descriptor at the same offset sees the same pixels. The descriptor follows the
+// driver's mapping of the image's create info. Its texture usage cannot be read back, so
+// each usage the driver is known to give such an image is tried, and only one whose
+// size is exactly the heap's is accepted. Returns a +1 texture, or null (fail closed).
+extern "C" void* OxrsysCreateMetalTextureOnHeapForSwapchain(
+    void* heapObject, uint32_t vkFormat, uint32_t width, uint32_t height,
+    uint32_t arrayLayers, uint32_t vkImageUsage, uint32_t vkImageCreateFlags)
+{
+    @autoreleasepool
+    {
+        id<MTLHeap> heap = (id<MTLHeap>)heapObject;
+        const MTLPixelFormat pixelFormat = MetalPixelFormatForVulkanColorFormat(vkFormat);
+        if (heap == nil || ![(id)heap conformsToProtocol:@protocol(MTLHeap)] ||
+            heap.type != MTLHeapTypePlacement || pixelFormat == MTLPixelFormatInvalid)
+        {
+            spdlog::error("OXRSys: Vulkan memory export did not give a placement MTLHeap "
+                          "for a supported color format");
+            return nullptr;
+        }
+
+        MTLTextureUsage usage = 0;
+        if (vkImageUsage & (VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                            VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT | VK_IMAGE_USAGE_STORAGE_BIT))
+        {
+            usage |= MTLTextureUsageShaderRead;
+        }
+        if (vkImageUsage & VK_IMAGE_USAGE_STORAGE_BIT)
+        {
+            usage |= MTLTextureUsageShaderWrite;
+        }
+        if (vkImageUsage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                            VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
+                            VK_IMAGE_USAGE_TRANSFER_DST_BIT))
+        {
+            usage |= MTLTextureUsageRenderTarget;
+        }
+        if (vkImageCreateFlags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT)
+        {
+            usage |= MTLTextureUsagePixelFormatView;
+        }
+        // KosmicKrisp releases also give color images shader write (its transfers can run
+        // as compute), which changes the texture's layout and size.
+        const MTLTextureUsage candidates[] = {usage | MTLTextureUsageShaderWrite, usage};
+
+        MTLTextureDescriptor* descriptor = [[MTLTextureDescriptor new] autorelease];
+        descriptor.textureType = arrayLayers > 1 ? MTLTextureType2DArray : MTLTextureType2D;
+        descriptor.pixelFormat = pixelFormat;
+        descriptor.width = width;
+        descriptor.height = height;
+        descriptor.depth = 1;
+        descriptor.mipmapLevelCount = 1;
+        descriptor.sampleCount = 1;
+        descriptor.arrayLength = arrayLayers;
+        descriptor.allowGPUOptimizedContents = YES;
+        descriptor.resourceOptions = heap.resourceOptions;
+        for (const MTLTextureUsage candidate : candidates)
+        {
+            descriptor.usage = candidate;
+            const MTLSizeAndAlign needed =
+                [heap.device heapTextureSizeAndAlignWithDescriptor:descriptor];
+            if (needed.size != heap.size)
+            {
+                continue;
+            }
+            id<MTLTexture> texture = [heap newTextureWithDescriptor:descriptor offset:0];
+            if (texture != nil)
+            {
+                spdlog::debug("OXRSys: Vulkan image placed as MTLTexture usage=0x{:x} size={}",
+                              static_cast<unsigned long>(candidate),
+                              static_cast<unsigned long>(needed.size));
+                return (void*)texture;
+            }
+        }
+        spdlog::error("OXRSys: no MTLTexture matches the exported Vulkan image memory "
+                      "({}x{} layers={} heap={} bytes)",
+                      width, height, arrayLayers, static_cast<unsigned long>(heap.size));
+        return nullptr;
+    }
+}
+
 // ============================================================================
 // Metal initialization
 // ============================================================================
