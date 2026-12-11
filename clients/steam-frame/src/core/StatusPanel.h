@@ -42,6 +42,7 @@ struct PanelStatus
     uint64_t fecRecoveredTotal = 0;
     uint64_t reconnects = 0;
     size_t receiveBufferKiB = 0;
+    bool wiredLink = false; // streaming over the USB/wired link
 };
 
 enum class Health

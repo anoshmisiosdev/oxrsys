@@ -33,6 +33,9 @@ struct SessionConfig
     // discovery interval, and a unicast sweep of small subnets every sweep interval.
     bool autoDiscover = true;
     int64_t sweepIntervalNs = 3'000'000'000;
+    // When the first answer arrives over Wi-Fi while a wired/USB link is up, wait this long for
+    // the host to answer over the cable too (far less packet loss) before settling for Wi-Fi.
+    int64_t preferWiredWaitNs = 1'500'000'000;
     InterfaceLister interfaceLister; // empty = the machine's interfaces (tests inject fakes)
     uint16_t discoveryPort = protocol::DISCOVERY_PORT;
     uint16_t videoPort = protocol::VIDEO_PORT; // the host always sends video to this port
@@ -79,6 +82,7 @@ struct SessionStats
     uint64_t audioPackets = 0;
     uint64_t audioMalformed = 0;
     uint64_t discoveryProbesSent = 0;
+    bool connectedOverWire = false; // the current host is reached over a wired/USB link
     size_t videoReceiveBufferBytes = 0; // what the kernel granted for the video socket
 };
 
@@ -168,6 +172,10 @@ private:
     int64_t connectTimeNs_ = 0;
     int64_t lastDiscoveryNs_ = 0;
     int64_t lastSweepNs_ = 0;
+    bool haveCandidate_ = false; // a Wi-Fi answer held while waiting for a wired one
+    ParsedAnnounce candidate_;
+    uint32_t candidateAddress_ = 0;
+    int64_t candidateDeadlineNs_ = 0;
     int64_t firstVideoNs_ = 0;
     int64_t lastVideoPacketNs_ = 0;
     int64_t lastAccessUnitNs_ = 0;

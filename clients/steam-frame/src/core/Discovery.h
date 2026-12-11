@@ -30,6 +30,21 @@ using InterfaceLister = std::function<std::vector<LocalInterface>()>;
 // The machine's IPv4 interfaces (getifaddrs).
 std::vector<LocalInterface> ListLocalInterfaces();
 
+enum class LinkKind
+{
+    Unknown,  // no local interface covers the address
+    Wired,    // USB network link or Ethernet
+    Wireless, // Wi-Fi
+};
+
+// Which kind of local link reaches `address` (host byte order). Interfaces named wl*/wlan*/wifi*/
+// ath*/ra* are wireless; anything else that is up and not loopback counts as wired (usb0, eth0,
+// enx..., en0 on a Mac with a USB-Ethernet adapter).
+LinkKind LinkKindFor(uint32_t address, const std::vector<LocalInterface>& interfaces);
+
+// True when some wired (non-wireless, non-loopback) interface is up with an address.
+bool HasWiredLink(const std::vector<LocalInterface>& interfaces);
+
 struct DiscoveryTargets
 {
     std::vector<uint32_t> broadcasts; // directed broadcast per interface, host byte order

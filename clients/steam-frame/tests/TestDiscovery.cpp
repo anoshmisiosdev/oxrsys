@@ -134,3 +134,120 @@ TEST_CASE("A session with discovery off and no host refuses to start", "[discove
     CHECK_FALSE(session.Start(&error));
     CHECK_FALSE(error.empty());
 }
+
+TEST_CASE("Links are classified as wired or wireless by interface", "[discovery]")
+{
+    LocalInterface wlan = Iface(Ip(10, 56, 158, 25), 26);
+    wlan.name = "wlan0";
+    LocalInterface usb = Iface(Ip(10, 86, 200, 233), 29);
+    usb.name = "usb0";
+    const std::vector<LocalInterface> both{wlan, usb};
+    CHECK(LinkKindFor(Ip(10, 56, 158, 20), both) == LinkKind::Wireless);
+    CHECK(LinkKindFor(Ip(10, 86, 200, 234), both) == LinkKind::Wired);
+    CHECK(LinkKindFor(Ip(8, 8, 8, 8), both) == LinkKind::Unknown);
+    CHECK(HasWiredLink(both));
+    CHECK_FALSE(HasWiredLink({wlan}));
+    usb.up = false;
+    CHECK_FALSE(HasWiredLink({wlan, usb}));
+    CHECK(LinkKindFor(Ip(10, 86, 200, 234), {wlan, usb}) == LinkKind::Unknown);
+}
+
+TEST_CASE("Without a wired link, the first answer is used right away", "[discovery][session]")
+{
+    FakeHost host;
+    SessionConfig config = host.MakeClientConfig(FreeUdpPort());
+    config.preferWiredWaitNs = 5'000'000'000; // would be obvious if it waited
+    config.interfaceLister = [] {
+        LocalInterface i;
+        i.name = "wlan0";
+        i.address = Ip(127, 0, 0, 2);
+        i.netmask = ~0u << 2;
+        i.up = true;
+        return std::vector<LocalInterface>{i};
+    };
+    int connects = 0;
+    SessionCallbacks callbacks;
+    callbacks.onConnected = [&](const ParsedAnnounce&, const std::string&) { ++connects; };
+    Session session(config, callbacks);
+    REQUIRE(session.Start(nullptr));
+    REQUIRE(PumpUntil(session, host, [&] { return connects == 1; }, 1000));
+    CHECK_FALSE(session.GetStats().connectedOverWire);
+}
+
+TEST_CASE("A Wi-Fi answer is used after the wait when no wired answer comes", "[discovery][session]")
+{
+    FakeHost host;
+    SessionConfig config = host.MakeClientConfig(FreeUdpPort());
+    config.preferWiredWaitNs = 200'000'000;
+    config.interfaceLister = [] {
+        LocalInterface wifi;
+        wifi.name = "wlan0";
+        wifi.address = Ip(127, 0, 0, 2);
+        wifi.netmask = ~0u << 2;
+        wifi.up = true;
+        LocalInterface usb;
+        usb.name = "usb0";
+        usb.address = Ip(10, 86, 200, 233);
+        usb.netmask = ~0u << 3;
+        usb.up = true;
+        return std::vector<LocalInterface>{wifi, usb};
+    };
+    int connects = 0;
+    SessionCallbacks callbacks;
+    callbacks.onConnected = [&](const ParsedAnnounce&, const std::string&) { ++connects; };
+    Session session(config, callbacks);
+    REQUIRE(session.Start(nullptr));
+    const int64_t start = NowNs();
+    REQUIRE(PumpUntil(session, host, [&] { return connects == 1; }, 2000));
+    CHECK(NowNs() - start >= 150'000'000); // it waited for a wired answer first
+    CHECK_FALSE(session.GetStats().connectedOverWire);
+}
+
+#if defined(__linux__)
+TEST_CASE("The same host over the USB link wins over Wi-Fi", "[discovery][session][linux]")
+{
+    // Linux routes all of 127/8 to loopback, so two "links" can share one control port.
+    FakeHost wifiHost("127.0.0.1");
+    FakeHost usbHost("127.0.0.2", wifiHost.ControlPort());
+    SessionConfig config = wifiHost.MakeClientConfig(FreeUdpPort());
+    config.bindAddress = "0.0.0.0";
+    config.hosts = {"127.0.0.1", "127.0.0.2"};
+    config.preferWiredWaitNs = 3'000'000'000;
+    usbHost.replyToDiscovery = false; // the cable answers later
+    config.interfaceLister = [] {
+        LocalInterface wifi;
+        wifi.name = "wlan0";
+        wifi.address = Ip(127, 0, 0, 0);
+        wifi.netmask = ~0u << 1; // 127.0.0.0/31: .0 and .1
+        wifi.up = true;
+        LocalInterface usb;
+        usb.name = "usb0";
+        usb.address = Ip(127, 0, 0, 3);
+        usb.netmask = ~0u << 1; // 127.0.0.2/31: .2 and .3
+        usb.up = true;
+        return std::vector<LocalInterface>{wifi, usb};
+    };
+    std::string connectedTo;
+    SessionCallbacks callbacks;
+    callbacks.onConnected = [&](const ParsedAnnounce&, const std::string& host) { connectedTo = host; };
+    Session session(config, callbacks);
+    REQUIRE(session.Start(nullptr));
+    auto pump = [&](int ms, const std::function<bool()>& done) {
+        const int64_t deadline = NowNs() + static_cast<int64_t>(ms) * 1'000'000;
+        while (NowNs() < deadline && !done())
+        {
+            session.Poll(2);
+            wifiHost.Service();
+            usbHost.Service();
+        }
+        return done();
+    };
+    REQUIRE(pump(1000, [&] { return wifiHost.discoveryRequests > 0; }));
+    pump(200, [] { return false; });
+    CHECK(connectedTo.empty()); // the Wi-Fi answer is held while waiting for the cable
+    usbHost.replyToDiscovery = true;
+    REQUIRE(pump(2000, [&] { return !connectedTo.empty(); }));
+    CHECK(connectedTo == "127.0.0.2");
+    CHECK(session.GetStats().connectedOverWire);
+}
+#endif

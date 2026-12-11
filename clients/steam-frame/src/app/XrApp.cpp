@@ -939,6 +939,7 @@ void XrApp::UpdateHud(int64_t nowNs)
         status.lostTotal = lost;
         status.fecRecoveredTotal = network_->GetReassemblerStats().fecRecoveredPackets;
         status.reconnects = stats.disconnects;
+        status.wiredLink = stats.connectedOverWire;
     }
     status.receiveBufferKiB = stats.videoReceiveBufferBytes / 1024;
     RenderStatusPanel(status, hudImage_);

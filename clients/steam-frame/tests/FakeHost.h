@@ -76,9 +76,9 @@ inline int64_t NowNs()
 class FakeHost
 {
 public:
-    explicit FakeHost(const char* address = "127.0.0.1") : address_(address)
+    explicit FakeHost(const char* address = "127.0.0.1", uint16_t controlPort = 0) : address_(address)
     {
-        control_ = OpenLoopbackUdp(0, address);
+        control_ = OpenLoopbackUdp(controlPort, address);
         tracking_ = OpenLoopbackUdp(0, address);
         video_ = OpenLoopbackUdp(0, address);
         if (control_ < 0 || tracking_ < 0 || video_ < 0)

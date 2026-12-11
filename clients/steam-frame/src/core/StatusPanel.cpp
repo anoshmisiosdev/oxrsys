@@ -91,7 +91,8 @@ std::vector<PanelLine> StatusPanelLines(const PanelStatus& s)
         break;
     case PanelStatus::Phase::Streaming:
     {
-        lines.push_back({"Host: " + (s.hostName.empty() ? std::string("OXRSys") : s.hostName) + "  (" + s.hostAddress + ")",
+        lines.push_back({"Host: " + (s.hostName.empty() ? std::string("OXRSys") : s.hostName) + "  (" + s.hostAddress +
+                             (s.wiredLink ? ", USB/wired)" : ", Wi-Fi)"),
                          kText});
         lines.push_back({Format("Stream: %ux%u ", s.streamWidth, s.streamHeight) + s.codec +
                              Format("  @ %u Hz", s.refreshHz),
@@ -110,6 +111,12 @@ std::vector<PanelLine> StatusPanelLines(const PanelStatus& s)
         lines.push_back({"Decoder: " + s.decoder, kDim});
         break;
     }
+    }
+    if (s.phase == PanelStatus::Phase::Streaming && !s.wiredLink && s.lostPerSecond >= 2.0)
+    {
+        lines.push_back({"", kText});
+        lines.push_back({"Heavy Wi-Fi loss: plug the Frame into the Mac (USB-C)", kFair});
+        lines.push_back({"for a wired link, or lower the bitrate in OXRSys.", kFair});
     }
     if (s.receiveBufferKiB > 0 && s.receiveBufferKiB < kMinGoodReceiveBufferKiB)
     {

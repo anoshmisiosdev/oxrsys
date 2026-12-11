@@ -506,6 +506,29 @@ void Session::OnAnnounce(const ParsedAnnounce& announce, uint32_t sourceAddress)
     const int64_t now = Now();
     if (state_ == State::Discovering)
     {
+        const std::vector<LocalInterface> interfaces =
+            config_.interfaceLister ? config_.interfaceLister() : ListLocalInterfaces();
+        const LinkKind link = LinkKindFor(ntohl(sourceAddress), interfaces);
+        const bool wired = link == LinkKind::Wired;
+        // Only a host answering over Wi-Fi is held back; one reached through a router (unknown
+        // link) is used right away.
+        if (link == LinkKind::Wireless && config_.preferWiredWaitNs > 0 && HasWiredLink(interfaces))
+        {
+            if (!haveCandidate_)
+            {
+                haveCandidate_ = true;
+                candidate_ = announce;
+                candidateAddress_ = sourceAddress;
+                candidateDeadlineNs_ = now + config_.preferWiredWaitNs;
+                OXRF_LOGI("host answered over Wi-Fi; waiting briefly for it on the wired/USB link");
+            }
+            return;
+        }
+        haveCandidate_ = false;
+        {
+            std::lock_guard<std::mutex> lock(statsMutex_);
+            stats_.connectedOverWire = wired;
+        }
         Connect(announce, sourceAddress);
         return;
     }
@@ -716,6 +739,16 @@ void Session::CheckTimers(int64_t now)
 
     if (state_ == State::Discovering)
     {
+        if (haveCandidate_ && now >= candidateDeadlineNs_)
+        {
+            haveCandidate_ = false;
+            {
+                std::lock_guard<std::mutex> lock(statsMutex_);
+                stats_.connectedOverWire = false;
+            }
+            Connect(candidate_, candidateAddress_);
+            return;
+        }
         if (lastDiscoveryNs_ == 0 || now - lastDiscoveryNs_ >= config_.discoveryIntervalNs)
         {
             lastDiscoveryNs_ = now;

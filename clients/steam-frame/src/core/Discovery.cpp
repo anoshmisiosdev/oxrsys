@@ -38,6 +38,49 @@ std::vector<LocalInterface> ListLocalInterfaces()
     return out;
 }
 
+namespace
+{
+bool IsWirelessName(const std::string& name)
+{
+    for (const char* prefix : {"wl", "wifi", "ath", "ra"})
+    {
+        if (name.rfind(prefix, 0) == 0)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+} // namespace
+
+LinkKind LinkKindFor(uint32_t address, const std::vector<LocalInterface>& interfaces)
+{
+    for (const LocalInterface& i : interfaces)
+    {
+        if (!i.up || i.loopback || i.address == 0 || i.netmask == 0)
+        {
+            continue;
+        }
+        if ((address & i.netmask) == (i.address & i.netmask))
+        {
+            return IsWirelessName(i.name) ? LinkKind::Wireless : LinkKind::Wired;
+        }
+    }
+    return LinkKind::Unknown;
+}
+
+bool HasWiredLink(const std::vector<LocalInterface>& interfaces)
+{
+    for (const LocalInterface& i : interfaces)
+    {
+        if (i.up && !i.loopback && i.address != 0 && !IsWirelessName(i.name))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 DiscoveryTargets BuildDiscoveryTargets(const std::vector<LocalInterface>& interfaces,
                                        uint32_t maxSweepAddresses, size_t maxTotalSweep)
 {
