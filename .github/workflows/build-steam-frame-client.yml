@@ -39,10 +39,10 @@ jobs:
       - name: "Generate real H.264 / H.265 test streams (host-like: no B-frames, headers on keyframes)"
         run: |
           mkdir -p "$RUNNER_TEMP/streams"
-          ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=1280x720:rate=90 -frames:v 150 \
+          ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=640x360:rate=90 -frames:v 120 \
             -c:v libx264 -preset veryfast -bf 0 -g 45 -threads 1 \
             -x264-params repeat-headers=1:sliced-threads=0 -f h264 "$RUNNER_TEMP/streams/stream.264"
-          ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=1280x720:rate=90 -frames:v 150 \
+          ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=640x360:rate=90 -frames:v 120 \
             -c:v libx265 -preset veryfast \
             -x265-params repeat-headers=1:keyint=45:min-keyint=45:bframes=0:frame-threads=1:log-level=error \
             -f hevc "$RUNNER_TEMP/streams/stream.265"

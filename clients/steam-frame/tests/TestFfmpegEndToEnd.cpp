@@ -80,6 +80,7 @@ struct Decoder
         REQUIRE(codec);
         context = avcodec_alloc_context3(codec);
         context->err_recognition = AV_EF_EXPLODE | AV_EF_CRCCHECK | AV_EF_BITSTREAM;
+        context->thread_count = 1; // deterministic, and no frame-threading delay
         REQUIRE(avcodec_open2(context, codec, nullptr) == 0);
         packet = av_packet_alloc();
         frame = av_frame_alloc();
@@ -149,7 +150,7 @@ TEST_CASE("Real encoder output survives the receive path byte for byte and decod
     const Bytes stream = ReadFile(path);
     REQUIRE_FALSE(stream.empty());
     const auto accessUnits = SplitAccessUnits(stream, codec);
-    REQUIRE(accessUnits.size() >= 100);
+    REQUIRE(accessUnits.size() >= 100); // CI generates 120 frames with a keyframe every 45
 
     Received received;
     std::vector<Bytes> expected;

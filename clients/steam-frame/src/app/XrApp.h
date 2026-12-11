@@ -99,7 +99,9 @@ private:
     };
     FrameSlot slots_[2];
     uint64_t frameCounter_ = 0;
-    uint64_t gpuValue_ = 0;
+    uint64_t gpuValue_ = 0;          // value of the newest submission
+    uint64_t completedGpuValue_ = 0; // newest submission known to be finished
+    int64_t networkRetryAfterNs_ = 0;
 
     // Streaming
     AccessUnitQueue accessUnits_{8};

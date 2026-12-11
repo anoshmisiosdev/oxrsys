@@ -37,6 +37,12 @@ void FakeV4l2Device::FailIoctl(unsigned long request, int error, int times)
     failures_[request] = {error, times};
 }
 
+size_t FakeV4l2Device::OpenExportedFds() const
+{
+    return static_cast<size_t>(std::count_if(exportedFds_.begin(), exportedFds_.end(),
+                                             [](int fd) { return ::fcntl(fd, F_GETFD) != -1; }));
+}
+
 uint32_t FakeV4l2Device::outputQueued() const
 {
     return static_cast<uint32_t>(
@@ -400,6 +406,7 @@ int FakeV4l2Device::Qbuf(v4l2_buffer* buffer)
         b.bytesused = buffer->m.planes[0].bytesused;
         b.flags = buffer->flags;
         b.timestamp = buffer->timestamp;
+        outputOrder_.push_back(buffer->index);
         Produce();
         return 0;
     }
@@ -430,11 +437,17 @@ void FakeV4l2Device::Produce()
     {
         return;
     }
-    // Consume queued bitstream buffers.
-    if (outputStreaming_)
+    // Consume queued bitstream buffers in the order they were queued.
+    while (outputStreaming_ && !outputOrder_.empty())
     {
-        for (Buffer& b : output_)
+        const uint32_t queuedIndex = outputOrder_.front();
+        outputOrder_.pop_front();
+        if (queuedIndex >= output_.size())
         {
+            continue;
+        }
+        {
+            Buffer& b = output_[queuedIndex];
             if (!b.queued || b.done)
             {
                 continue;
@@ -597,6 +610,7 @@ int FakeV4l2Device::Streamon(int type, bool on)
             {
                 b = Buffer{};
             }
+            outputOrder_.clear();
         }
         Produce();
         return 0;
@@ -724,6 +738,10 @@ void FakeV4l2Device::ChangeResolution(uint32_t codedWidth, uint32_t codedHeight,
     config_.codedHeight = codedHeight;
     config_.visibleWidth = visibleWidth;
     config_.visibleHeight = visibleHeight;
+    if (!headersSeen_)
+    {
+        return; // a driver only reports a format change after it has parsed a format
+    }
     v4l2_event event{};
     event.type = V4L2_EVENT_SOURCE_CHANGE;
     event.u.src_change.changes = V4L2_EVENT_SRC_CH_RESOLUTION;

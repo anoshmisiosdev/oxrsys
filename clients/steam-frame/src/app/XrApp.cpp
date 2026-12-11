@@ -371,7 +371,6 @@ void XrApp::StartNetworking(uint32_t refreshRateHz)
     callbacks.onConnected = [this](const ParsedAnnounce& announce, const std::string& host) {
         accessUnits_.Clear();
         poses_.Clear();
-        trackingBuilder_.Reset();
         {
             std::lock_guard<std::mutex> lock(announceMutex_);
             announce_ = announce;
@@ -403,8 +402,9 @@ void XrApp::StartNetworking(uint32_t refreshRateHz)
     std::string error;
     if (!network_->Start(&error))
     {
-        OXRF_LOGE("network: %s", error.c_str());
+        OXRF_LOGE("network: %s (retrying in 5 s)", error.c_str());
         network_.reset();
+        networkRetryAfterNs_ = NowNs() + 5'000'000'000;
         return;
     }
     DecodeThread::Callbacks decodeCallbacks;
@@ -621,18 +621,36 @@ void XrApp::RunFrame()
             ++periodSamples_;
         }
     }
-    if (!network_ && periodSamples_ >= 30)
+    if (!network_ && periodSamples_ >= 30 && NowNs() >= networkRetryAfterNs_)
     {
         const double hz = 1e9 * periodSamples_ / static_cast<double>(periodSumNs_);
         OXRF_LOGI("display refresh %.1f Hz", hz);
         StartNetworking(static_cast<uint32_t>(hz + 0.5));
     }
 
-    // Decoder generations / instances retired since last frame: drop their imported images.
+    // GPU work that finished since the last frame: its frames can go back to the decoder, even
+    // while nothing is being rendered (otherwise the decoder would run out of buffers).
+    for (FrameSlot& slot : slots_)
+    {
+        if (slot.submitted && vkGetFenceStatus(vk_.device, slot.fence) == VK_SUCCESS)
+        {
+            completedGpuValue_ = std::max(completedGpuValue_, slot.value);
+            slot.submitted = false;
+        }
+    }
+    mailbox_.GpuProgress(completedGpuValue_);
+
+    // Decoder generations / instances retired since last frame: drop their imported images, and the
+    // current frame if it came from a decoder that no longer exists (its fds are closed).
     if (decode_)
     {
         for (const auto& [mask, value] : decode_->TakeRetirements())
         {
+            if (current_ && (current_->ImportKey() & mask) == value)
+            {
+                mailbox_.Retire(*current_, currentLastUse_);
+                current_.reset();
+            }
             renderer_.Retire(mask, value);
         }
     }
@@ -673,7 +691,8 @@ void XrApp::RunFrame()
         if (slot.submitted)
         {
             vkWaitForFences(vk_.device, 1, &slot.fence, VK_TRUE, UINT64_MAX);
-            mailbox_.GpuProgress(slot.value);
+            completedGpuValue_ = std::max(completedGpuValue_, slot.value);
+            mailbox_.GpuProgress(completedGpuValue_);
             slot.submitted = false;
         }
         vkResetFences(vk_.device, 1, &slot.fence);

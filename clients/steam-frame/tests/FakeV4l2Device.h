@@ -76,7 +76,8 @@ public:
     int pollCalls = 0;
     uint32_t outputQueued() const;
     uint32_t captureQueued() const;
-    size_t OpenExportedFds() const { return exportedFds_.size(); }
+    // Exported DMA-BUF fds that are still open (numbers get reused, so check each one).
+    size_t OpenExportedFds() const;
     uint64_t framesProduced = 0;
 
 private:
@@ -125,6 +126,7 @@ private:
     bool headersSeen_ = false;
     std::deque<timeval> decodable_; // bitstream buffers consumed, frames not yet emitted
     std::deque<uint32_t> doneCapture_; // CAPTURE buffers ready for DQBUF, in decode order
+    std::deque<uint32_t> outputOrder_; // queued OUTPUT buffers in QBUF order (drivers decode in order)
     std::deque<v4l2_event> events_;
     int errorFramesToInject_ = 0;
     bool stalled_ = false;
