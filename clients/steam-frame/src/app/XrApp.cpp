@@ -798,9 +798,24 @@ void XrApp::RunFrame()
     if (now - lastStatusNs_ > 5'000'000'000)
     {
         lastStatusNs_ = now;
-        OXRF_LOGI("status: %s, decoder %s, %llu frames shown",
-                  connected_ ? "streaming" : (network_ ? "looking for the host" : "starting"),
-                  decode_ ? decode_->Status().c_str() : "idle", static_cast<unsigned long long>(framesShown_));
+        if (network_)
+        {
+            const SessionStats stats = network_->GetStats();
+            const ReassemblerStats& reassembly = network_->GetReassemblerStats();
+            OXRF_LOGI("status: %s, decoder %s, %llu frames shown | lost units %llu, FEC-recovered packets %llu, "
+                      "held until keyframe %llu, keyframe requests %llu, reconnects %llu, rx buffer %zu KiB",
+                      connected_ ? "streaming" : "looking for the host",
+                      decode_ ? decode_->Status().c_str() : "idle", static_cast<unsigned long long>(framesShown_),
+                      static_cast<unsigned long long>(reassembly.unitsDropped),
+                      static_cast<unsigned long long>(reassembly.fecRecoveredPackets),
+                      static_cast<unsigned long long>(stats.droppedUntilKeyframe),
+                      static_cast<unsigned long long>(stats.keyframeRequests),
+                      static_cast<unsigned long long>(stats.disconnects), stats.videoReceiveBufferBytes / 1024);
+        }
+        else
+        {
+            OXRF_LOGI("status: starting");
+        }
     }
 }
 

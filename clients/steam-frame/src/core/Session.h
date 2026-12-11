@@ -77,6 +77,7 @@ struct SessionStats
     uint64_t audioPackets = 0;
     uint64_t audioMalformed = 0;
     uint64_t discoveryProbesSent = 0;
+    size_t videoReceiveBufferBytes = 0; // what the kernel granted for the video socket
 };
 
 class Session

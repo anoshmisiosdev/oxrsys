@@ -29,7 +29,10 @@ struct AppOptions
     std::vector<std::string> hosts; // probed with unicast discovery (e.g. the Mac's USB/Wi-Fi IP)
     bool listenForBroadcasts = true;
     bool audio = true;
-    int64_t staleFrameTimeoutNs = 500'000'000; // show black instead of a frozen picture
+    // Keep showing the last frame (world-locked, re-posed by the compositor) while waiting for a
+    // keyframe after packet loss; only a real outage goes black. 500 ms turned every loss into a
+    // black flash.
+    int64_t staleFrameTimeoutNs = 2'000'000'000;
 };
 
 class XrApp

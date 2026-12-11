@@ -88,7 +88,14 @@ struct Session::Socket
         if (receiveBuffer > 0)
         {
             const int size = static_cast<int>(std::min<size_t>(receiveBuffer, 64u << 20));
-            ::setsockopt(socket->fd, SOL_SOCKET, SO_RCVBUF, &size, sizeof(size));
+#ifdef SO_RCVBUFFORCE
+            // Linux caps SO_RCVBUF at net.core.rmem_max (~208 KiB by default); the FORCE variant
+            // ignores the cap when we are privileged. Harmless otherwise.
+            if (::setsockopt(socket->fd, SOL_SOCKET, SO_RCVBUFFORCE, &size, sizeof(size)) != 0)
+#endif
+            {
+                ::setsockopt(socket->fd, SOL_SOCKET, SO_RCVBUF, &size, sizeof(size));
+            }
         }
         sockaddr_in address{};
         address.sin_family = AF_INET;
@@ -105,6 +112,22 @@ struct Session::Socket
             return nullptr;
         }
         return socket;
+    }
+
+    // Receive buffer the kernel actually granted (Linux reports twice the usable size).
+    size_t ReceiveBufferBytes() const
+    {
+        int value = 0;
+        socklen_t length = sizeof(value);
+        if (::getsockopt(fd, SOL_SOCKET, SO_RCVBUF, &value, &length) != 0 || value < 0)
+        {
+            return 0;
+        }
+#if defined(__linux__)
+        return static_cast<size_t>(value) / 2;
+#else
+        return static_cast<size_t>(value);
+#endif
     }
 
     bool SendTo(const void* data, size_t size, uint32_t address, uint16_t port) const
@@ -370,6 +393,20 @@ bool Session::Connect(const ParsedAnnounce& announce, uint32_t hostAddress)
     {
         OXRF_LOGE("cannot listen for video: %s", error.c_str());
         return false;
+    }
+    const size_t granted = video->ReceiveBufferBytes();
+    {
+        std::lock_guard<std::mutex> lock(statsMutex_);
+        stats_.videoReceiveBufferBytes = granted;
+    }
+    if (granted > 0 && granted < config_.socketReceiveBufferBytes / 2)
+    {
+        // A keyframe burst larger than this is silently dropped by the kernel: stutter, black
+        // flashes and keyframe storms. On SteamOS: sudo sysctl -w net.core.rmem_max=8388608
+        OXRF_LOGW("video receive buffer is only %zu KiB (wanted %zu KiB); expect packet loss on "
+                  "keyframes. Raise it with: sudo sysctl -w net.core.rmem_max=%zu",
+                  granted / 1024, config_.socketReceiveBufferBytes / 1024,
+                  config_.socketReceiveBufferBytes * 2);
     }
     std::unique_ptr<Socket> audio;
     ClientConnectParams params = config_.connect;
