@@ -65,6 +65,52 @@ jobs:
           ./build/oxrf_tests --reporter compact --rng-seed time
           ./build/oxrf_tests --reporter compact "[property]" --rng-seed 12345
 
+  app:
+    name: Headset app (SteamOS arm64 package)
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ninja-build libvulkan-dev glslang-tools libpipewire-0.3-dev pkg-config
+      - name: Configure
+        run: |
+          cmake -S clients/steam-frame -B build-app -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DOXRF_BUILD_APP=ON -DOXRF_BUILD_TESTS=OFF -DOXRF_WERROR=ON
+      - name: Build
+        run: cmake --build build-app
+      - name: Package
+        run: |
+          cmake --install build-app --prefix "$PWD/pkg/oxrsys-frame"
+          ls -laR pkg/oxrsys-frame
+      - name: Inspect the binary (dynamic deps must exist on SteamOS)
+        run: |
+          bin=pkg/oxrsys-frame/bin/oxrsys-frame
+          file "$bin"
+          echo "NEEDED:"; readelf -d "$bin" | grep NEEDED
+          echo "newest glibc symbol:"; objdump -T "$bin" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1
+          if readelf -d "$bin" | grep -E 'NEEDED.*(libstdc\+\+|libopenxr_loader)'; then
+            echo "::error::libstdc++/OpenXR loader should be linked statically"; exit 1
+          fi
+      - name: Smoke test (no OpenXR runtime on the runner -> clean failure, no crash)
+        run: |
+          bin=pkg/oxrsys-frame/bin/oxrsys-frame
+          "$bin" --help
+          set +e
+          timeout 20 "$bin" --no-audio > smoke.log 2>&1
+          code=$?
+          set -e
+          cat smoke.log
+          if [ "$code" -ne 1 ]; then echo "::error::expected exit code 1, got $code"; exit 1; fi
+          grep -q "startup failed" smoke.log
+          set +e; "$bin" --bogus; test $? -eq 2
+      - name: Upload package
+        uses: actions/upload-artifact@v4
+        with:
+          name: oxrsys-frame-steamos-arm64
+          path: pkg/
+
   fuzz:
     name: Fuzz (60 s per target)
     runs-on: ubuntu-24.04-arm

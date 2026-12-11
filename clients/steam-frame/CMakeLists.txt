@@ -86,6 +86,7 @@ if(OXRF_BUILD_TESTS)
         tests/TestViewMath.cpp
         tests/TestSession.cpp
         tests/TestPipeline.cpp
+        tests/TestHandoff.cpp
     )
     if(OXRF_LINUX)
         list(APPEND OXRF_TEST_SOURCES tests/FakeV4l2Device.cpp tests/TestV4l2Decoder.cpp)
