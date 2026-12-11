@@ -75,7 +75,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq ninja-build libvulkan-dev glslang-tools libpipewire-0.3-dev pkg-config
+          sudo apt-get install -y -qq ninja-build libvulkan-dev glslang-tools libpipewire-0.3-dev pkg-config libx11-dev
       - name: Configure
         run: |
           cmake -S clients/steam-frame -B build-app -G Ninja -DCMAKE_BUILD_TYPE=Release \
@@ -92,8 +92,8 @@ jobs:
           file "$bin"
           echo "NEEDED:"; readelf -d "$bin" | grep NEEDED
           echo "newest glibc symbol:"; objdump -T "$bin" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1
-          if readelf -d "$bin" | grep -E 'NEEDED.*(libstdc\+\+|libopenxr_loader)'; then
-            echo "::error::libstdc++/OpenXR loader should be linked statically"; exit 1
+          if readelf -d "$bin" | grep -E 'NEEDED.*(libstdc\+\+|libopenxr_loader|libX11)'; then
+            echo "::error::libstdc++/OpenXR loader must be static and X11 must not be needed"; exit 1
           fi
       - name: Smoke test (no OpenXR runtime on the runner -> clean failure, no crash)
         run: |
