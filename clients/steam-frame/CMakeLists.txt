@@ -36,8 +36,9 @@ if(OXRF_WERROR)
 endif()
 
 if(OXRF_SANITIZE)
+    # -O1 as the sanitizer docs recommend: -O0 makes the property tests ~70x slower under GCC.
     add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer
-                        -fno-sanitize-recover=undefined)
+                        -fno-sanitize-recover=undefined -O1)
     add_link_options(-fsanitize=address,undefined)
 endif()
 
