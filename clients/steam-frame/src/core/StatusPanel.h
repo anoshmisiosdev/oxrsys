@@ -41,7 +41,7 @@ struct PanelStatus
     uint64_t lostTotal = 0;
     uint64_t fecRecoveredTotal = 0;
     uint64_t reconnects = 0;
-    size_t receiveBufferKiB = 0;
+    uint64_t kernelDropsTotal = 0; // datagrams the kernel dropped before the receive thread read them
     bool wiredLink = false; // streaming over the USB/wired link
 };
 
@@ -54,9 +54,6 @@ enum class Health
 
 // Overall stream health shown by the panel's status dot.
 Health EvaluateHealth(const PanelStatus& status);
-
-// Receive buffers smaller than this drop packets on keyframe bursts.
-constexpr size_t kMinGoodReceiveBufferKiB = 1024;
 
 // Renders the panel into `image` (any size; designed for 1024x512).
 void RenderStatusPanel(const PanelStatus& status, TextImage& image);

@@ -19,6 +19,7 @@
 #include "Bitstream.h"
 #include "Discovery.h"
 #include "Messages.h"
+#include "PacketReceiver.h"
 #include "VideoReassembler.h"
 
 namespace oxr::frame
@@ -84,6 +85,10 @@ struct SessionStats
     uint64_t discoveryProbesSent = 0;
     bool connectedOverWire = false; // the current host is reached over a wired/USB link
     size_t videoReceiveBufferBytes = 0; // what the kernel granted for the video socket
+    // Video receive thread, for the current connection:
+    uint64_t videoKernelDrops = 0;  // datagrams the kernel dropped (its buffer was full)
+    uint64_t videoQueueDrops = 0;   // datagrams dropped from our own queue (session too slow)
+    size_t videoQueueHighWater = 0; // most datagrams waiting at once
 };
 
 class Session
@@ -138,6 +143,7 @@ private:
     void SendControl(const void* data, size_t size);
     void FlushKeyframeRequest(int64_t now);
     void CheckTimers(int64_t now);
+    void DrainVideoQueue();
     void OnAccessUnit(AccessUnit&& unit);
     int64_t Now() const;
 
@@ -151,6 +157,10 @@ private:
     std::unique_ptr<Socket> video_;
     std::unique_ptr<Socket> audio_;
     std::unique_ptr<Socket> tracking_;
+    // Reads video_ on its own thread; stopped before video_ is closed. Null = read video_ here.
+    std::unique_ptr<PacketReceiver> videoReceiver_;
+    uint64_t videoReceiverGeneration_ = 0;
+    PacketReceiver::Batch videoBatch_;
     std::mutex sendMutex_; // guards tracking_/control_ sends and host_ against other threads
 
     uint32_t hostAddress_ = 0; // network byte order

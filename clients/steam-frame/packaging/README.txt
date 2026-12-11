@@ -10,10 +10,9 @@ Install
      broadcasts and scans every network the Frame is on (Wi-Fi and the USB network link).
      Only if your network blocks device-to-device traffic, pin the Mac with a launch option:
        %command% --host <Mac's IP>
-  5. Stutter or black flashes? SteamOS limits network receive buffers to ~208 KiB, which drops
-     packets on keyframes. Once per boot, in a terminal (Desktop Mode / ssh):
-       sudo sysctl -w net.core.rmem_max=8388608
-     The log line "video receive buffer is only ... KiB" tells you this applies.
+  5. Stutter or lost frames? Hold the left stick click to open the status panel. "Loss" with
+     few "headset network drops" means the Wi-Fi itself loses packets: plug the Frame into the
+     Mac with USB-C, use a closer/dedicated network, or lower the bitrate in OXRSys.
   6. SteamVR runs native apps at 72 Hz by default: set 90 Hz for this app under
      SteamVR Settings > Video > Per-Application Video Settings.
 

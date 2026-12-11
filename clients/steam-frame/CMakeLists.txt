@@ -56,6 +56,7 @@ add_library(oxrf_core STATIC
     src/core/Discovery.cpp
     src/core/TextImage.cpp
     src/core/StatusPanel.cpp
+    src/core/PacketReceiver.cpp
 )
 target_include_directories(oxrf_core PUBLIC src ${OXRF_PROTOCOL_INCLUDE})
 target_compile_options(oxrf_core PRIVATE ${OXRF_WARNINGS})
@@ -93,6 +94,7 @@ if(OXRF_BUILD_TESTS)
         tests/TestHandoff.cpp
         tests/TestDiscovery.cpp
         tests/TestStatusPanel.cpp
+        tests/TestPacketReceiver.cpp
     )
     if(OXRF_LINUX)
         list(APPEND OXRF_TEST_SOURCES tests/FakeV4l2Device.cpp tests/TestV4l2Decoder.cpp)

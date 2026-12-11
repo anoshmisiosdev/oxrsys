@@ -58,8 +58,7 @@ Health EvaluateHealth(const PanelStatus& s)
     {
         return Health::Poor;
     }
-    if (s.framesPerSecond < expected * 0.93 || s.lostPerSecond > 0.0 || s.keyframesPerSecond > 0.0 ||
-        (s.receiveBufferKiB > 0 && s.receiveBufferKiB < kMinGoodReceiveBufferKiB))
+    if (s.framesPerSecond < expected * 0.93 || s.lostPerSecond > 0.0 || s.keyframesPerSecond > 0.0)
     {
         return Health::Fair;
     }
@@ -108,6 +107,8 @@ std::vector<PanelLine> StatusPanelLines(const PanelStatus& s)
         lines.push_back({Format("Totals: %.0f lost, %.0f repaired by FEC, %.0f reconnects", static_cast<double>(s.lostTotal),
                                 static_cast<double>(s.fecRecoveredTotal), static_cast<double>(s.reconnects)),
                          kDim});
+        lines.push_back({Format("Headset network drops: %.0f packets", static_cast<double>(s.kernelDropsTotal)),
+                         s.kernelDropsTotal == 0 ? kDim : kFair});
         lines.push_back({"Decoder: " + s.decoder, kDim});
         break;
     }
@@ -117,13 +118,6 @@ std::vector<PanelLine> StatusPanelLines(const PanelStatus& s)
         lines.push_back({"", kText});
         lines.push_back({"Heavy Wi-Fi loss: plug the Frame into the Mac (USB-C)", kFair});
         lines.push_back({"for a wired link, or lower the bitrate in OXRSys.", kFair});
-    }
-    if (s.receiveBufferKiB > 0 && s.receiveBufferKiB < kMinGoodReceiveBufferKiB)
-    {
-        lines.push_back({"", kText});
-        lines.push_back({Format("Network buffer only %.0f KiB: keyframes will drop.", static_cast<double>(s.receiveBufferKiB)),
-                         kFair});
-        lines.push_back({"Fix: sudo sysctl -w net.core.rmem_max=8388608", kFair});
     }
     return lines;
 }

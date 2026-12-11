@@ -941,7 +941,7 @@ void XrApp::UpdateHud(int64_t nowNs)
         status.reconnects = stats.disconnects;
         status.wiredLink = stats.connectedOverWire;
     }
-    status.receiveBufferKiB = stats.videoReceiveBufferBytes / 1024;
+    status.kernelDropsTotal = stats.videoKernelDrops;
     RenderStatusPanel(status, hudImage_);
     hud_.Upload(hudImage_);
 }

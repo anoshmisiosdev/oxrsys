@@ -24,7 +24,6 @@ PanelStatus Streaming()
     s.refreshHz = 72;
     s.framesPerSecond = 71.8;
     s.frameAgeMs = 14;
-    s.receiveBufferKiB = 4096;
     return s;
 }
 
@@ -78,7 +77,6 @@ TEST_CASE("Every character the panel can print has a glyph", "[panel]")
     PanelStatus searching;
     searching.phase = PanelStatus::Phase::Searching;
     searching.networks = {"wlan0 10.56.158.25/26", "usb0 10.86.200.233/29"};
-    searching.receiveBufferKiB = 208;
     for (const PanelStatus& s : {searching, Streaming(), PanelStatus{}})
     {
         for (const PanelLine& line : StatusPanelLines(s))
@@ -125,28 +123,20 @@ TEST_CASE("Health reflects frame rate, loss and keyframe requests", "[panel]")
     s = Streaming();
     s.keyframesPerSecond = 2;
     CHECK(EvaluateHealth(s) == Health::Poor);
-    s = Streaming();
-    s.receiveBufferKiB = 208;
-    CHECK(EvaluateHealth(s) == Health::Fair);
     PanelStatus searching;
     searching.phase = PanelStatus::Phase::Searching;
     CHECK(EvaluateHealth(searching) == Health::Fair);
 }
 
-TEST_CASE("A small receive buffer shows the fix on the panel", "[panel]")
+TEST_CASE("The panel never asks the user to run system commands", "[panel]")
 {
     PanelStatus s = Streaming();
-    s.receiveBufferKiB = 208;
-    bool sawFix = false;
+    s.kernelDropsTotal = 1000;
+    s.lostPerSecond = 5;
     for (const PanelLine& line : StatusPanelLines(s))
     {
-        sawFix |= line.text.find("rmem_max") != std::string::npos;
-    }
-    CHECK(sawFix);
-    s.receiveBufferKiB = 4096;
-    for (const PanelLine& line : StatusPanelLines(s))
-    {
-        CHECK(line.text.find("rmem_max") == std::string::npos);
+        CHECK(line.text.find("sudo") == std::string::npos);
+        CHECK(line.text.find("sysctl") == std::string::npos);
     }
 }
 
@@ -167,7 +157,7 @@ TEST_CASE("The panel renders for every phase", "[panel]")
     poor.lostTotal = 412;
     poor.fecRecoveredTotal = 1830;
     poor.reconnects = 3;
-    poor.receiveBufferKiB = 208;
+    poor.kernelDropsTotal = 57;
     RenderStatusPanel(poor, image);
     Preview(image, "panel-streaming-poor");
 

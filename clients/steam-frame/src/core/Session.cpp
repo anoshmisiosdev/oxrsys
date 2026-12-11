@@ -282,6 +282,7 @@ void Session::Stop()
     std::lock_guard<std::mutex> lock(sendMutex_);
     discovery_.reset();
     control_.reset();
+    videoReceiver_.reset();
     video_.reset();
     audio_.reset();
     tracking_.reset();
@@ -401,12 +402,11 @@ bool Session::Connect(const ParsedAnnounce& announce, uint32_t hostAddress)
     }
     if (granted > 0 && granted < config_.socketReceiveBufferBytes / 2)
     {
-        // A keyframe burst larger than this is silently dropped by the kernel: stutter, black
-        // flashes and keyframe storms. On SteamOS: sudo sysctl -w net.core.rmem_max=8388608
-        OXRF_LOGW("video receive buffer is only %zu KiB (wanted %zu KiB); expect packet loss on "
-                  "keyframes. Raise it with: sudo sysctl -w net.core.rmem_max=%zu",
-                  granted / 1024, config_.socketReceiveBufferBytes / 1024,
-                  config_.socketReceiveBufferBytes * 2);
+        // Fine: the video receive thread drains the socket into its own large queue. Kernel drops
+        // (if the thread is starved) are counted in SessionStats::videoKernelDrops.
+        OXRF_LOGI("kernel video receive buffer is %zu KiB (wanted %zu KiB); the receive thread's "
+                  "queue covers bursts",
+                  granted / 1024, config_.socketReceiveBufferBytes / 1024);
     }
     std::unique_ptr<Socket> audio;
     ClientConnectParams params = config_.connect;
@@ -438,6 +438,7 @@ bool Session::Connect(const ParsedAnnounce& announce, uint32_t hostAddress)
     lastVideoPacketNs_ = 0;
     lastAccessUnitNs_ = 0;
     lastKeyframeNs_ = 0;
+    videoReceiver_.reset();
     {
         std::lock_guard<std::mutex> lock(sendMutex_);
         video_ = std::move(video);
@@ -446,6 +447,13 @@ bool Session::Connect(const ParsedAnnounce& announce, uint32_t hostAddress)
         hostAddress_ = hostAddress;
         trackingPort_ = announce.announce.trackingPort;
         state_ = State::Streaming;
+    }
+    videoReceiver_ = std::make_unique<PacketReceiver>(video_->fd);
+    ++videoReceiverGeneration_;
+    if (!videoReceiver_->Start())
+    {
+        OXRF_LOGW("cannot start the video receive thread; reading the socket directly");
+        videoReceiver_.reset();
     }
 
     const protocol::ClientConnect connect = BuildClientConnect(params);
@@ -478,7 +486,8 @@ void Session::Disconnect(const std::string& reason, bool notifyHost)
     }
     {
         std::lock_guard<std::mutex> lock(sendMutex_);
-        video_.reset();
+        videoReceiver_.reset();
+    video_.reset();
         audio_.reset();
         tracking_.reset();
         hostAddress_ = 0;
@@ -782,6 +791,35 @@ void Session::CheckTimers(int64_t now)
     FlushKeyframeRequest(now);
 }
 
+void Session::DrainVideoQueue()
+{
+    if (!videoReceiver_)
+    {
+        return;
+    }
+    const uint64_t generation = videoReceiverGeneration_;
+    videoBatch_.Clear();
+    videoReceiver_->Take(videoBatch_, 4096);
+    const PacketReceiver::Stats receiverStats = videoReceiver_->GetStats();
+    {
+        std::lock_guard<std::mutex> lock(statsMutex_);
+        stats_.videoKernelDrops = receiverStats.kernelDrops;
+        stats_.videoQueueDrops = receiverStats.queueDrops;
+        stats_.videoQueueHighWater = receiverStats.maxQueued;
+    }
+    size_t offset = 0;
+    for (size_t i = 0; i < videoBatch_.sizes.size(); ++i)
+    {
+        // A handler may disconnect or reconnect: drop what belonged to the old connection.
+        if (!videoReceiver_ || videoReceiverGeneration_ != generation)
+        {
+            break;
+        }
+        HandleVideoDatagram(videoBatch_.data.data() + offset, videoBatch_.sizes[i], videoBatch_.sources[i], Now());
+        offset += videoBatch_.sizes[i];
+    }
+}
+
 void Session::Poll(int timeoutMs)
 {
     if (state_ == State::Stopped)
@@ -804,7 +842,15 @@ void Session::Poll(int timeoutMs)
     };
     add(discovery_, 0);
     add(control_, 1);
-    add(video_, 2);
+    if (videoReceiver_)
+    {
+        descriptors.push_back(pollfd{videoReceiver_->WakeFd(), POLLIN, 0});
+        sources.push_back(Source{nullptr, 4});
+    }
+    else
+    {
+        add(video_, 2);
+    }
     add(audio_, 3);
 
     const int ready = descriptors.empty()
@@ -818,6 +864,11 @@ void Session::Poll(int timeoutMs)
         {
             if (!(descriptors[i].revents & POLLIN))
             {
+                continue;
+            }
+            if (sources[i].kind == 4)
+            {
+                DrainVideoQueue();
                 continue;
             }
             for (int count = 0; count < kMaxDatagramsPerSocketPerPoll; ++count)
