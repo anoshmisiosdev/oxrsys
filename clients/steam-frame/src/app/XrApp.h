@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "AudioOutput.h"
+#include "HudLayer.h"
 #include "DecodeThread.h"
 #include "StreamRenderer.h"
 #include "VulkanContext.h"
@@ -20,6 +21,7 @@
 #include "core/Messages.h"
 #include "core/RenderPoseStore.h"
 #include "core/Session.h"
+#include "core/StatusPanel.h"
 
 namespace oxr::frame
 {
@@ -55,6 +57,7 @@ private:
     void SendTracking(XrTime time, const std::vector<XrView>& views, bool viewsValid);
     void UpdateCurrentFrame(int64_t nowNs);
     void Shutdown();
+    void UpdateHud(int64_t nowNs);
 
     AppOptions options_;
     std::atomic<bool> exitRequested_{false};
@@ -93,6 +96,24 @@ private:
     // Vulkan
     VulkanContext vk_;
     StreamRenderer renderer_;
+    HudLayer hud_;
+    TextImage hudImage_{HudLayer::kWidth, HudLayer::kHeight};
+    bool hudToggled_ = false;           // user asked to keep it open while streaming
+    std::atomic<int64_t> hudShowUntilNs_{0};
+    int64_t lastHudUpdateNs_ = 0;
+    bool leftStickDown_ = false;
+    int64_t leftStickDownSinceNs_ = 0;
+    bool leftStickHoldHandled_ = false;
+    // per-second panel figures
+    int64_t statsWindowStartNs_ = 0;
+    uint64_t newFramesInWindow_ = 0;
+    uint64_t lostAtWindowStart_ = 0;
+    uint64_t keyframesAtWindowStart_ = 0;
+    double panelFps_ = 0;
+    double panelLostPerSecond_ = 0;
+    double panelKeyframesPerSecond_ = 0;
+    double frameAgeMs_ = 0;
+    uint32_t announcedRefreshHz_ = 0;
     struct FrameSlot
     {
         VkCommandBuffer cmd = VK_NULL_HANDLE;

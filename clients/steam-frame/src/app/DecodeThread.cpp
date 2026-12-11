@@ -102,6 +102,14 @@ bool DecodeThread::EnsureDecoder(StreamCodec codec)
         out.frame = frame;
         out.decoderSerial = serial;
         out.presentationTimeUs = static_cast<int64_t>(frame.tag);
+        for (const auto& entry : receiveTimes_)
+        {
+            if (entry.first == frame.tag)
+            {
+                out.receiveTimeNs = entry.second;
+                break;
+            }
+        }
         output_.Publish(out);
     };
     callbacks.onKeyframeNeeded = [this](const char*) {
@@ -150,6 +158,11 @@ void DecodeThread::Run()
             if (EnsureDecoder(unit->codec))
             {
                 const uint64_t tag = static_cast<uint64_t>(std::max<int64_t>(0, unit->presentationTimeNs / 1000));
+                receiveTimes_.emplace_back(tag, unit->receiveTimeNs);
+                if (receiveTimes_.size() > 64)
+                {
+                    receiveTimes_.pop_front();
+                }
                 const auto result = decoder_->Submit(unit->data.data(), unit->data.size(), tag, unit->keyframe);
                 if (result == V4l2Decoder::SubmitResult::Failed)
                 {

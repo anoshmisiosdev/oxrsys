@@ -44,6 +44,7 @@ add_executable(oxrsys-frame
     StreamRenderer.cpp
     DecodeThread.cpp
     AudioOutput.cpp
+    HudLayer.cpp
 )
 add_dependencies(oxrsys-frame oxrf_shaders)
 target_include_directories(oxrsys-frame PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${OXRF_SHADER_DIR})

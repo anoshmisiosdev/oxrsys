@@ -353,6 +353,7 @@ bool XrApp::CreateSwapchains(std::string* error)
             return false;
         }
     }
+    hud_.Init(session_, &vk_, swapchainFormat_); // optional: the panel is skipped if this fails
     OXRF_LOGI("eye swapchains %ux%u (format %d)", swapchains_[0].width, swapchains_[0].height,
               static_cast<int>(swapchainFormat_));
     return true;
@@ -377,6 +378,7 @@ void XrApp::StartNetworking(uint32_t refreshRateHz)
             announce_ = announce;
         }
         connected_ = true;
+        hudShowUntilNs_ = NowNs() + 6'000'000'000; // show the panel briefly after connecting
         OXRF_LOGI("streaming from %s", host.c_str());
     };
     callbacks.onDisconnected = [this](const std::string&) {
@@ -572,6 +574,10 @@ void XrApp::SendTracking(XrTime time, const std::vector<XrView>& views, bool vie
         controller.secondaryButton = button(secondary_);
         controller.menuButton = button(menu_);
         controller.thumbstickClick = button(thumbstickClick_);
+        if (hand == 0)
+        {
+            leftStickDown_ = controller.thumbstickClick;
+        }
     }
     network_->SendTracking(trackingBuilder_.Build(sample));
 }
@@ -586,6 +592,11 @@ void XrApp::UpdateCurrentFrame(int64_t nowNs)
             mailbox_.Retire(*current_, currentLastUse_);
         }
         current_ = std::move(newest);
+        ++newFramesInWindow_;
+        if (current_->receiveTimeNs > 0)
+        {
+            frameAgeMs_ = static_cast<double>(nowNs - current_->receiveTimeNs) / 1e6;
+        }
         currentLastUse_ = 0;
         currentTakenNs_ = nowNs;
         const auto resolved = poses_.Resolve(current_->presentationTimeUs, displayPeriodNs_, previousShownUs_, true);
@@ -631,6 +642,7 @@ void XrApp::RunFrame()
             hz = 90;
         }
         OXRF_LOGI("display refresh %u Hz", hz);
+        announcedRefreshHz_ = hz;
         StartNetworking(hz);
     }
 
@@ -793,6 +805,14 @@ void XrApp::RunFrame()
         }
     }
 
+    UpdateHud(now);
+    const bool streaming = connected_.load();
+    const bool showHud = hud_.Ready() && (!streaming || hudToggled_ || now < hudShowUntilNs_.load());
+    if (showHud && frameState.shouldRender)
+    {
+        layers.push_back(const_cast<XrCompositionLayerBaseHeader*>(hud_.Layer(viewSpace_, streaming)));
+    }
+
     XrFrameEndInfo endInfo{XR_TYPE_FRAME_END_INFO};
     endInfo.displayTime = frameState.predictedDisplayTime;
     endInfo.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
@@ -822,6 +842,107 @@ void XrApp::RunFrame()
             OXRF_LOGI("status: starting");
         }
     }
+}
+
+void XrApp::UpdateHud(int64_t nowNs)
+{
+    // Hold the left stick click ~0.8 s to show/hide the panel while streaming.
+    if (leftStickDown_)
+    {
+        if (leftStickDownSinceNs_ == 0)
+        {
+            leftStickDownSinceNs_ = nowNs;
+        }
+        else if (!leftStickHoldHandled_ && nowNs - leftStickDownSinceNs_ > 800'000'000)
+        {
+            hudToggled_ = !hudToggled_;
+            hudShowUntilNs_ = 0;
+            leftStickHoldHandled_ = true;
+        }
+    }
+    else
+    {
+        leftStickDownSinceNs_ = 0;
+        leftStickHoldHandled_ = false;
+    }
+
+    // Per-second figures.
+    const SessionStats stats = network_ ? network_->GetStats() : SessionStats{};
+    const uint64_t lost = network_ ? network_->GetReassemblerStats().unitsDropped : 0;
+    if (statsWindowStartNs_ == 0)
+    {
+        statsWindowStartNs_ = nowNs;
+        lostAtWindowStart_ = lost;
+        keyframesAtWindowStart_ = stats.keyframeRequests;
+    }
+    else if (nowNs - statsWindowStartNs_ >= 1'000'000'000)
+    {
+        const double seconds = static_cast<double>(nowNs - statsWindowStartNs_) / 1e9;
+        panelFps_ = static_cast<double>(newFramesInWindow_) / seconds;
+        panelLostPerSecond_ = static_cast<double>(lost - std::min(lost, lostAtWindowStart_)) / seconds;
+        panelKeyframesPerSecond_ =
+            static_cast<double>(stats.keyframeRequests - std::min(stats.keyframeRequests, keyframesAtWindowStart_)) / seconds;
+        newFramesInWindow_ = 0;
+        statsWindowStartNs_ = nowNs;
+        lostAtWindowStart_ = lost;
+        keyframesAtWindowStart_ = stats.keyframeRequests;
+    }
+
+    if (lastHudUpdateNs_ != 0 && nowNs - lastHudUpdateNs_ < 500'000'000)
+    {
+        return;
+    }
+    lastHudUpdateNs_ = nowNs;
+
+    PanelStatus status;
+    if (!network_)
+    {
+        status.phase = PanelStatus::Phase::Starting;
+    }
+    else if (!connected_)
+    {
+        status.phase = PanelStatus::Phase::Searching;
+        for (const LocalInterface& i : ListLocalInterfaces())
+        {
+            if (!i.up || i.loopback)
+            {
+                continue;
+            }
+            int prefix = 0;
+            for (uint32_t m = i.netmask; m & 0x80000000u; m <<= 1)
+            {
+                ++prefix;
+            }
+            char text[96];
+            std::snprintf(text, sizeof(text), "%s %u.%u.%u.%u/%d", i.name.c_str(), (i.address >> 24) & 255,
+                          (i.address >> 16) & 255, (i.address >> 8) & 255, i.address & 255, prefix);
+            status.networks.emplace_back(text);
+        }
+    }
+    else
+    {
+        status.phase = PanelStatus::Phase::Streaming;
+        {
+            std::lock_guard<std::mutex> lock(announceMutex_);
+            status.hostName = announce_.serverName;
+            status.streamWidth = announce_.encodedWidth;
+            status.streamHeight = announce_.encodedHeight;
+        }
+        status.hostAddress = network_->GetHost();
+        status.decoder = decode_ ? decode_->Status() : "idle";
+        status.codec = status.decoder.rfind("H.264", 0) == 0 ? "H.264" : "H.265";
+        status.refreshHz = announcedRefreshHz_;
+        status.framesPerSecond = panelFps_;
+        status.frameAgeMs = frameAgeMs_;
+        status.lostPerSecond = panelLostPerSecond_;
+        status.keyframesPerSecond = panelKeyframesPerSecond_;
+        status.lostTotal = lost;
+        status.fecRecoveredTotal = network_->GetReassemblerStats().fecRecoveredPackets;
+        status.reconnects = stats.disconnects;
+    }
+    status.receiveBufferKiB = stats.videoReceiveBufferBytes / 1024;
+    RenderStatusPanel(status, hudImage_);
+    hud_.Upload(hudImage_);
 }
 
 int XrApp::Run()
@@ -876,6 +997,7 @@ void XrApp::Shutdown()
     }
     current_.reset();
     decode_.reset();
+    hud_.Destroy();
     renderer_.Destroy();
     for (EyeSwapchain& swapchain : swapchains_)
     {

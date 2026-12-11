@@ -6,6 +6,7 @@
 #pragma once
 
 #include <atomic>
+#include <deque>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -25,6 +26,7 @@ struct StreamFrame
     DecodedFrame frame;
     uint32_t decoderSerial = 0;
     int64_t presentationTimeUs = 0;
+    int64_t receiveTimeNs = 0; // when its access unit arrived (steady clock); 0 = unknown
 
     // Unique per decoder instance + allocation generation + buffer: the renderer's import key.
     uint64_t ImportKey() const
@@ -73,6 +75,9 @@ private:
     StreamCodec codec_ = StreamCodec::H265;
     uint32_t serial_ = 0;
     int64_t retryAfterNs_ = 0;
+
+    // tag -> receive time of recently submitted access units (decoder thread only)
+    std::deque<std::pair<uint64_t, int64_t>> receiveTimes_;
 
     mutable std::mutex mutex_;
     std::vector<std::pair<uint64_t, uint64_t>> retirements_;
