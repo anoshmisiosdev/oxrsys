@@ -112,6 +112,7 @@ public:
         SessionConfig config;
         config.hosts = {address_};
         config.listenForBroadcasts = false;
+        config.autoDiscover = false; // tests probe the fake host explicitly
         config.controlPort = ControlPort();
         config.videoPort = clientVideoPort;
         config.audioPort = clientAudioPort ? clientAudioPort : FreeUdpPort();

@@ -53,6 +53,7 @@ add_library(oxrf_core STATIC
     src/core/Messages.cpp
     src/core/ViewMath.cpp
     src/core/Session.cpp
+    src/core/Discovery.cpp
 )
 target_include_directories(oxrf_core PUBLIC src ${OXRF_PROTOCOL_INCLUDE})
 target_compile_options(oxrf_core PRIVATE ${OXRF_WARNINGS})
@@ -88,6 +89,7 @@ if(OXRF_BUILD_TESTS)
         tests/TestSession.cpp
         tests/TestPipeline.cpp
         tests/TestHandoff.cpp
+        tests/TestDiscovery.cpp
     )
     if(OXRF_LINUX)
         list(APPEND OXRF_TEST_SOURCES tests/FakeV4l2Device.cpp tests/TestV4l2Decoder.cpp)

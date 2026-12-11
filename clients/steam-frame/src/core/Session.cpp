@@ -235,17 +235,18 @@ bool Session::Start(std::string* error)
             OXRF_LOGW("cannot resolve host '%s'", host.c_str());
         }
     }
-    if (!config_.listenForBroadcasts && probeAddresses_.empty())
+    if (!config_.listenForBroadcasts && !config_.autoDiscover && probeAddresses_.empty())
     {
-        message = "no broadcast listening and no resolvable host to probe";
+        message = "discovery is off and there is no resolvable host to probe";
         Stop();
         return false;
     }
 
     state_ = State::Discovering;
     lastDiscoveryNs_ = 0;
-    OXRF_LOGI("looking for an OXRSys host (broadcast %s, %zu host(s) probed)",
-              config_.listenForBroadcasts ? "on" : "off", probeAddresses_.size());
+    OXRF_LOGI("looking for an OXRSys host (broadcasts %s, network scan %s, %zu fixed host(s))",
+              config_.listenForBroadcasts ? "on" : "off", config_.autoDiscover ? "on" : "off",
+              probeAddresses_.size());
     return true;
 }
 
@@ -274,23 +275,57 @@ void Session::SendControl(const void* data, size_t size)
     }
 }
 
-void Session::SendDiscoveryRequests()
+void Session::SendDiscoveryRequests(int64_t now)
 {
     const std::vector<uint8_t> request = BuildDiscoveryRequest();
-    std::lock_guard<std::mutex> lock(sendMutex_);
-    if (!control_)
+    DiscoveryTargets targets;
+    const bool sweep = config_.autoDiscover &&
+                       (lastSweepNs_ == 0 || now - lastSweepNs_ >= config_.sweepIntervalNs);
+    if (config_.autoDiscover)
     {
-        return;
+        // Re-read every time: links come and go (USB network plugged in, Wi-Fi joined).
+        targets = BuildDiscoveryTargets(config_.interfaceLister ? config_.interfaceLister()
+                                                                : ListLocalInterfaces());
     }
-    for (uint32_t address : probeAddresses_)
+    if (sweep)
     {
-        control_->SendTo(request.data(), request.size(), address, config_.controlPort);
+        lastSweepNs_ = now;
     }
-    if (config_.listenForBroadcasts)
+    uint64_t sent = 0;
     {
-        control_->SendTo(request.data(), request.size(), htonl(INADDR_BROADCAST),
-                         config_.controlPort);
+        std::lock_guard<std::mutex> lock(sendMutex_);
+        if (!control_)
+        {
+            return;
+        }
+        auto send = [&](uint32_t networkOrderAddress) {
+            if (control_->SendTo(request.data(), request.size(), networkOrderAddress, config_.controlPort))
+            {
+                ++sent;
+            }
+        };
+        for (uint32_t address : probeAddresses_)
+        {
+            send(address);
+        }
+        if (config_.listenForBroadcasts)
+        {
+            send(htonl(INADDR_BROADCAST));
+        }
+        for (uint32_t broadcast : targets.broadcasts)
+        {
+            send(htonl(broadcast));
+        }
+        if (sweep)
+        {
+            for (uint32_t host : targets.sweep)
+            {
+                send(htonl(host));
+            }
+        }
     }
+    std::lock_guard<std::mutex> lock(statsMutex_);
+    stats_.discoveryProbesSent += sent;
 }
 
 void Session::SendTracking(const protocol::TrackingPacket& packet)
@@ -417,6 +452,7 @@ void Session::Disconnect(const std::string& reason, bool notifyHost)
     assembler_.Reset();
     needKeyframe_ = true;
     lastDiscoveryNs_ = 0;
+    lastSweepNs_ = 0;
     {
         std::lock_guard<std::mutex> lock(statsMutex_);
         ++stats_.disconnects;
@@ -646,7 +682,7 @@ void Session::CheckTimers(int64_t now)
         if (lastDiscoveryNs_ == 0 || now - lastDiscoveryNs_ >= config_.discoveryIntervalNs)
         {
             lastDiscoveryNs_ = now;
-            SendDiscoveryRequests();
+            SendDiscoveryRequests(now);
         }
         return;
     }

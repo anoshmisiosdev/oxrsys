@@ -363,6 +363,7 @@ void XrApp::StartNetworking(uint32_t refreshRateHz)
     SessionConfig config;
     config.hosts = options_.hosts;
     config.listenForBroadcasts = options_.listenForBroadcasts;
+    config.autoDiscover = options_.listenForBroadcasts;
     config.connect.deviceName = systemName_;
     config.connect.refreshRateHz = refreshRateHz;
     config.connect.audioOutput = options_.audio;

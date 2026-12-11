@@ -6,10 +6,10 @@ Install
      (scp, adb push, or a USB stick).
   2. Steam > Games > Add a Non-Steam Game > Browse > bin/oxrsys-frame.sh
   3. In that shortcut's Properties > Compatibility, make sure NO Proton/compatibility tool is forced.
-  4. Optional launch options, e.g. to reach the Mac over the Frame's USB network link:
-       %command% --host <Mac's IP on the usb0 link>
-     Without --host the client listens for the OXRSys host's discovery broadcasts and also
-     asks the whole network.
+  4. Nothing to configure: the client finds OXRSys by itself. It listens for the host's
+     broadcasts and scans every network the Frame is on (Wi-Fi and the USB network link).
+     Only if your network blocks device-to-device traffic, pin the Mac with a launch option:
+       %command% --host <Mac's IP>
   5. SteamVR runs native apps at 72 Hz by default: set 90 Hz for this app under
      SteamVR Settings > Video > Per-Application Video Settings.
 

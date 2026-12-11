@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "Bitstream.h"
+#include "Discovery.h"
 #include "Messages.h"
 #include "VideoReassembler.h"
 
@@ -28,6 +29,11 @@ struct SessionConfig
     // Hosts probed with unicast discovery requests (e.g. the Mac's USB-network or Wi-Fi address).
     std::vector<std::string> hosts;
     bool listenForBroadcasts = true;
+    // Ask every attached network without configuration: a directed broadcast per interface every
+    // discovery interval, and a unicast sweep of small subnets every sweep interval.
+    bool autoDiscover = true;
+    int64_t sweepIntervalNs = 3'000'000'000;
+    InterfaceLister interfaceLister; // empty = the machine's interfaces (tests inject fakes)
     uint16_t discoveryPort = protocol::DISCOVERY_PORT;
     uint16_t videoPort = protocol::VIDEO_PORT; // the host always sends video to this port
     uint16_t audioPort = protocol::AUDIO_PORT;
@@ -70,6 +76,7 @@ struct SessionStats
     uint64_t trackingSendErrors = 0;
     uint64_t audioPackets = 0;
     uint64_t audioMalformed = 0;
+    uint64_t discoveryProbesSent = 0;
 };
 
 class Session
@@ -120,7 +127,7 @@ private:
     void OnAnnounce(const ParsedAnnounce& announce, uint32_t sourceAddress);
     bool Connect(const ParsedAnnounce& announce, uint32_t hostAddress);
     void Disconnect(const std::string& reason, bool notifyHost);
-    void SendDiscoveryRequests();
+    void SendDiscoveryRequests(int64_t now);
     void SendControl(const void* data, size_t size);
     void FlushKeyframeRequest(int64_t now);
     void CheckTimers(int64_t now);
@@ -157,6 +164,7 @@ private:
     uint32_t lastFrameIndex_ = 0; // of the last access unit passed on
     int64_t connectTimeNs_ = 0;
     int64_t lastDiscoveryNs_ = 0;
+    int64_t lastSweepNs_ = 0;
     int64_t firstVideoNs_ = 0;
     int64_t lastVideoPacketNs_ = 0;
     int64_t lastAccessUnitNs_ = 0;
