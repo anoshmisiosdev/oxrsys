@@ -616,17 +616,22 @@ void XrApp::RunFrame()
     if (frameState.predictedDisplayPeriod > 0)
     {
         displayPeriodNs_ = frameState.predictedDisplayPeriod;
-        if (periodSamples_ < 30)
+        // Skip the compositor's warm-up frames, then measure over a longer window.
+        ++framesWaited_;
+        if (framesWaited_ > 90 && periodSamplesNs_.size() < 90)
         {
-            periodSumNs_ += frameState.predictedDisplayPeriod;
-            ++periodSamples_;
+            periodSamplesNs_.push_back(frameState.predictedDisplayPeriod);
         }
     }
-    if (!network_ && periodSamples_ >= 30 && NowNs() >= networkRetryAfterNs_)
+    if (!network_ && periodSamplesNs_.size() >= 90 && NowNs() >= networkRetryAfterNs_)
     {
-        const double hz = 1e9 * periodSamples_ / static_cast<double>(periodSumNs_);
-        OXRF_LOGI("display refresh %.1f Hz", hz);
-        StartNetworking(static_cast<uint32_t>(hz + 0.5));
+        uint32_t hz = RefreshRateFromPeriods(periodSamplesNs_);
+        if (hz == 0)
+        {
+            hz = 90;
+        }
+        OXRF_LOGI("display refresh %u Hz", hz);
+        StartNetworking(hz);
     }
 
     // GPU work that finished since the last frame: its frames can go back to the decoder, even

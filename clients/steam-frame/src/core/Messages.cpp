@@ -163,6 +163,28 @@ protocol::ClientConnect BuildClientConnect(const ClientConnectParams& params)
     return connect;
 }
 
+uint32_t RefreshRateFromPeriods(std::vector<int64_t> periodsNs)
+{
+    periodsNs.erase(std::remove_if(periodsNs.begin(), periodsNs.end(),
+                                   [](int64_t p) { return p < 2'000'000 || p > 100'000'000; }), // 10-500 Hz
+                    periodsNs.end());
+    if (periodsNs.empty())
+    {
+        return 0;
+    }
+    std::nth_element(periodsNs.begin(), periodsNs.begin() + static_cast<long>(periodsNs.size() / 2), periodsNs.end());
+    const double hz = 1e9 / static_cast<double>(periodsNs[periodsNs.size() / 2]);
+    static const double kStandard[] = {60, 72, 75, 80, 90, 96, 100, 120, 144};
+    for (double rate : kStandard)
+    {
+        if (std::fabs(hz - rate) <= rate * 0.04)
+        {
+            return static_cast<uint32_t>(rate);
+        }
+    }
+    return static_cast<uint32_t>(std::lround(hz));
+}
+
 std::vector<uint8_t> BuildDiscoveryRequest()
 {
     return {static_cast<uint8_t>(protocol::MessageType::DiscoveryRequest)};

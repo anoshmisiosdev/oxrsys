@@ -343,3 +343,21 @@ TEST_CASE("Tracking packets are fully initialized (no stack garbage on the wire)
     const auto p2 = b.Build(sample);
     CHECK(std::memcmp(&p1, &p2, sizeof(p1)) == 0);
 }
+
+TEST_CASE("Refresh rate is measured robustly and snapped to a headset rate", "[messages][refresh]")
+{
+    auto periods = [](double hz, size_t n) { return std::vector<int64_t>(n, static_cast<int64_t>(1e9 / hz)); };
+    CHECK(RefreshRateFromPeriods(periods(90.0, 90)) == 90);
+    CHECK(RefreshRateFromPeriods(periods(71.9, 90)) == 72);
+    CHECK(RefreshRateFromPeriods(periods(119.0, 90)) == 120);
+    // a few compositor hitches must not drag the result down (mean would say ~62 Hz)
+    auto mixed = periods(72.0, 80);
+    for (int i = 0; i < 10; ++i)
+    {
+        mixed.push_back(60'000'000);
+    }
+    CHECK(RefreshRateFromPeriods(mixed) == 72);
+    CHECK(RefreshRateFromPeriods(periods(67.0, 90)) == 67); // non-standard rates pass through
+    CHECK(RefreshRateFromPeriods({}) == 0);
+    CHECK(RefreshRateFromPeriods({0, -5, 1'000'000'000}) == 0); // implausible periods ignored
+}

@@ -45,7 +45,9 @@ struct SessionConfig
     int64_t videoStallTimeoutNs = 2'000'000'000;   // no access unit after video started
     int64_t decodeStallKeyframeNs = 200'000'000;   // ask for an IDR after this long without one
     int64_t reannounceGraceNs = 3'000'000'000;     // ignore our host's broadcasts this long
-    int64_t keyframeMinIntervalNs = 100'000'000;
+    // Each request makes the host send a full IDR - the biggest burst there is. Asking every 100 ms
+    // while the previous IDR is still in flight fed a loss -> IDR -> loss loop on the Frame.
+    int64_t keyframeMinIntervalNs = 500'000'000;
     size_t socketReceiveBufferBytes = 4u * 1024u * 1024u;
 };
 

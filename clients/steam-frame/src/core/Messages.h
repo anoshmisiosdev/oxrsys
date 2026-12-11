@@ -62,6 +62,12 @@ struct ClientConnectParams
 
 protocol::ClientConnect BuildClientConnect(const ClientConnectParams& params);
 
+// The display refresh to announce to the host, from measured frame periods (ns). Uses the median and
+// snaps to a standard headset rate within 4% (72, 80, 90, 120...), so a few slow frames while the
+// compositor settles cannot make the host encode at e.g. 62 fps for a 72 Hz display (which repeats
+// a frame every few refreshes: periodic judder). Returns 0 without usable samples.
+uint32_t RefreshRateFromPeriods(std::vector<int64_t> periodsNs);
+
 // One-byte messages.
 std::vector<uint8_t> BuildDiscoveryRequest();
 std::vector<uint8_t> BuildDisconnect();

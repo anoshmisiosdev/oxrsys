@@ -129,8 +129,8 @@ private:
 
     // Timing / status
     int64_t displayPeriodNs_ = 11'111'111;
-    int64_t periodSumNs_ = 0;
-    int periodSamples_ = 0;
+    std::vector<int64_t> periodSamplesNs_;
+    int framesWaited_ = 0;
     int64_t lastStatusNs_ = 0;
     uint64_t framesShown_ = 0;
 };
