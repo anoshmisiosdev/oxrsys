@@ -21,7 +21,10 @@ Quat Normalize(const Quat& q)
     {
         return Quat{};
     }
-    const double x = q.x, y = q.y, z = q.z, w = q.w;
+    const double x = static_cast<double>(q.x);
+    const double y = static_cast<double>(q.y);
+    const double z = static_cast<double>(q.z);
+    const double w = static_cast<double>(q.w);
     const double lengthSquared = x * x + y * y + z * z + w * w;
     if (!(lengthSquared > 1e-12) || !std::isfinite(lengthSquared))
     {

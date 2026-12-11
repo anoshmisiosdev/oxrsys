@@ -233,6 +233,8 @@ TEST_CASE("Tracking sends race safely with reconnects", "[session][tracking][thr
             sample.timeNs = NowNs();
             session.SendTracking(builder.Build(sample));
             session.RequestKeyframe(protocol::KEYFRAME_REASON_DECODE_STALL, 1);
+            // ~display rate x10; a tight loop would starve the session thread on unfair mutexes
+            std::this_thread::sleep_for(std::chrono::microseconds(100));
         }
     });
     for (int i = 0; i < 10; ++i)
